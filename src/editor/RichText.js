@@ -75,7 +75,8 @@ const TextAppearance=Mark.create({
 const ParagraphAppearance=Extension.create({
   name:'paragraphAppearance',
   addGlobalAttributes(){
-    return [{types:['paragraph','heading','blockquote'],attributes:styleAttributes(paragraphProperties)}];
+    return [{types:['paragraph','heading','blockquote'],attributes:{...styleAttributes(paragraphProperties),studioStyle:{default:null,parseHTML:element=>element.dataset.studioStyle||null,
+      renderHTML:attrs=>/^[a-z][a-z0-9-]{0,50}$/.test(attrs.studioStyle||'')?{'data-studio-style':attrs.studioStyle}:{}}}}];
   }
 });
 
@@ -322,6 +323,7 @@ export function applyTextTool(editor,tool,value){
   if(!editor?.isEditable)return false;
   editor.view.focus();
   if(Object.hasOwn(textProperties,tool))return setTextStyle(editor,tool,tool==='fontSize'?`${Number(value)}px`:value);
+  if(tool==='studioStyle')return setParagraphStyle(editor,tool,value);
   if(Object.hasOwn(paragraphProperties,tool))return setParagraphStyle(editor,tool,tool==='marginBottom'?`${Number(value)}em`:value);
   if(tool==='block'){
     if(value==='BLOCKQUOTE')return editor.commands.toggleBlockquote();

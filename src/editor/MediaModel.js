@@ -93,7 +93,7 @@ export function workPages(work){
 
 export function serializeWorkContent(work){
   if(hasLegacyRecovery(work))throw new Error('Сначала восстановите старые изображения в облако. Исходный снимок на устройстве сохранён.');
-  const content={creationType:work.creationType||'work',editorMode:work.editorMode||'document',documentPages:(work.documentPages||[]).map(normalizePageMedia),bookPages:(work.bookPages||[]).map(normalizePageMedia),mediaLibrary:work.mediaLibrary||[],localVersion:work.version||'1'};
+  const content={...(work.textStyles?{textStyles:work.textStyles}:{}),creationType:work.creationType||'work',editorMode:work.editorMode||'document',documentPages:(work.documentPages||[]).map(normalizePageMedia),bookPages:(work.bookPages||[]).map(normalizePageMedia),mediaLibrary:work.mediaLibrary||[],localVersion:work.version||'1'};
   if(hasLegacyRecovery(content))throw new Error('Сначала восстановите старые изображения в облако. Исходный снимок на устройстве сохранён.');
   return content;
 }

@@ -1,8 +1,10 @@
+import {studioStyles,styleProperties} from '../editor/StudioStyles.js';
 import {sanitizeHtml} from '../security/SanitizeHtml.js';
 import {workPages} from '../editor/MediaModel.js';
 import {assetSource} from './PortableBackup.js';
 
 export function readableSheets(work){
+  const styles=studioStyles(work.textStyles);
   return workPages(structuredClone(work)).map(page=>{
     const ordered=[...page.canvas.objects].sort((left,right)=>(left.y||0)-(right.y||0)||(left.x||0)-(right.x||0));
     const blocks=[];
@@ -11,6 +13,12 @@ export function readableSheets(work){
       else{
         const template=document.createElement('template');
         template.innerHTML=sanitizeHtml(item.html||'',{studio:true});
+        for(const element of template.content.querySelectorAll('[data-studio-style]')){
+          const style=styles[element.dataset.studioStyle];
+          if(style)for(const [property,value] of Object.entries(styleProperties(style,false))){
+            if(!element.style.getPropertyValue(property))element.style.setProperty(property,value);
+          }
+        }
         blocks.push({root:template.content,style:item.style||{}});
       }
     }
@@ -48,7 +56,21 @@ export function warningsFor(work,format){
 }
 
 export function plainManuscript(sheets){
-  return sheets.map(({blocks})=>blocks.map(block=>block.root?.textContent||block.image?.caption||'').join('\n')).join('\n\n');
+  return sheets.map(({blocks})=>blocks.map(block=>block.root?plainNodes(block.root.childNodes).trim():block.image?.caption||'').join('\n')).join('\n\n');
+}
+
+function plainNodes(nodes){
+  return [...nodes].map(node=>{
+    if(node.nodeType===3)return node.textContent;
+    if(node.tagName==='BR')return '\n';
+    if(node.tagName==='IMG')return node.getAttribute('alt')||'';
+    if(node.tagName==='SUP'&&node.dataset.studioNote)return ` (${node.dataset.studioNote})`;
+    const content=plainNodes(node.childNodes);
+    if(['TD','TH'].includes(node.tagName))return content.trim()+'\t';
+    if(node.tagName==='TR')return content.trimEnd()+'\n';
+    if(/^(?:P|H[1-6]|BLOCKQUOTE|LI|HR)$/.test(node.tagName))return content.trimEnd()+'\n';
+    return content;
+  }).join('');
 }
 
 function markdownNodes(nodes){

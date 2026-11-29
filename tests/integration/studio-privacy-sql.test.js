@@ -150,3 +150,51 @@ test('Studio migration protects legacy rows, private assets, and atomic immutabl
     assert.equal((await read(db,"select public from storage.buckets where id='lit-avatars'"))[0].public,true);
   }finally{await db.close();}
 });
+
+test('Publishing checkpoints verify revision and author and protect prior editions and reviews',async()=>{
+  const db=new PGlite();
+  try{
+    await setup(db);
+    await db.exec(await migration('20261129220016_publishing_checkpoints'));
+    await as(db,author);
+    const first={creationType:'work',title:'Versioned work',documentPages:[],bookPages:[],content:'First private draft',
+      planning:{cards:[{name:'PRIVATE CHARACTER'}]}};
+    const saved=await commit(db,project,0,'draft',first);
+    assert.equal(saved.revision,1);
+    const id=crypto.randomUUID();
+    const checkpoint=(draft,revision,key,name='First snapshot')=>read(db,'select public.lit_create_studio_checkpoint($1,$2,$3,$4,$5) as result',
+      [draft,revision,key,name,'Private comment']);
+    await assert.rejects(checkpoint(project,2,id),error=>error.code==='PT409');
+    await checkpoint(project,1,id);
+    await assert.rejects(checkpoint(project,1,id,'Different name'),/Checkpoint unavailable/);
+    await as(db,other);
+    assert.deepEqual(await read(db,'select snapshot from public.lit_studio_checkpoints'),[]);
+    await assert.rejects(checkpoint(project,1,crypto.randomUUID()),/Draft unavailable/);
+    await as(db,'','anon');
+    await assert.rejects(read(db,'select * from public.lit_studio_checkpoints'),/permission denied/);
+    await as(db,author);
+    const exposed={title:'Versioned work',kind:'story',plainText:'Published text',genres:[],topics:[],
+      content:{editorMode:'document',documentPages:[],publication:{reviews:'open'}}};
+    await commit(db,project,1,'published',first,exposed);
+    const [old]=await read(db,'select id from public.lit_work_versions where version_no=2');
+    await as(db,reader);
+    const oldReview={work_id:project,version_id:old.id,scope:'full',anonymous:false,rating:5,body:'Original full review of the published manuscript',category_ratings:{},annotations:[]};
+    const [review]=await read(db,'select public.lit_save_work_review($1) as result',[oldReview]);
+    assert.ok(review.result.id);
+    await as(db,author);
+    await commit(db,project,2,'published',{...first,content:'New private draft'},
+      {...exposed,plainText:'Second public text',content:{...exposed.content,publication:{reviews:'closed'}}});
+    await checkpoint(project,1,id);
+    const [kept]=await read(db,'select snapshot from public.lit_studio_checkpoints where id=$1',[id]);
+    assert.equal(kept.snapshot.content,first.content);
+    assert.equal(kept.snapshot.planning.cards[0].name,'PRIVATE CHARACTER');
+    const [latest]=await read(db,'select id from public.lit_work_versions where version_no=3');
+    await as(db,reader);
+    await assert.rejects(read(db,'select public.lit_save_work_review($1)',[{...oldReview,version_id:latest.id}]),/closed for reviews/);
+    const reviews=await read(db,'select version_id from public.lit_list_work_reviews($1,10,0)',[[project]]);
+    assert.deepEqual(reviews,[{version_id:old.id}]);
+    const publicRows=await read(db,'select content,plain_text from public.lit_work_versions order by version_no');
+    assert.equal(publicRows[0].plain_text,'Published text');
+    assert.doesNotMatch(JSON.stringify(publicRows),/PRIVATE CHARACTER|Private comment/);
+  }finally{await db.close();}
+});

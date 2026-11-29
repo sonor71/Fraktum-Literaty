@@ -70,7 +70,8 @@ export async function createDocx(work,sheets,readImage){
   async function paragraph(node,base,options={}){
     const name=node.tagName||'';
     const style=node.style||{};
-    const children=await inline(node.childNodes,base);
+    const children=await inline(node.childNodes,{...base,...(style.fontFamily?{font:style.fontFamily}:{}),
+      ...(size(style.fontSize)?{size:size(style.fontSize)}:{}),...(hex(style.color)?{color:hex(style.color)}:{})});
     const line=Number(style.lineHeight);
     const spacing={...(line?{line:Math.round(line*240)}:{}),
       ...(style.marginBottom?.endsWith('px')?{after:Math.round(parseFloat(style.marginBottom)*15)}:{})};

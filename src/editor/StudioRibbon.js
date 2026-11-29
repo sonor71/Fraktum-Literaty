@@ -19,7 +19,7 @@ export function studioRibbon({tab='home',documentMode=false,zoom=100}={}){
       ${color('color','Цвет','#171717')}${color('backgroundColor','Выделение','#fff2a8')}
       ${select('block','Стиль абзаца',[['P','Обычный текст'],['H1','Заголовок 1'],['H2','Заголовок 2'],['H3','Заголовок 3'],['H4','Заголовок 4'],['BLOCKQUOTE','Цитата']])}
       ${command('insertUnorderedList','• Список')}${command('insertOrderedList','1. Список')}
-      ${command('removeFormat','Очистить форматирование')}`],
+      ${command('removeFormat','Очистить форматирование')}${action('studio-styles','Стили')}`],
     ['insert','Вставка',`
       ${action('editor-link','Ссылка')}${command('removeLink','Убрать ссылку')}${command('horizontalRule','Линия')}
       ${action('studio-footnote','Сноска')}${documentMode?command('pageBreak','Разрыв страницы'):''}
@@ -32,7 +32,7 @@ export function studioRibbon({tab='home',documentMode=false,zoom=100}={}){
       ${select('lineHeight','Межстрочный интервал',['1','1.2','1.4','1.55','1.6','1.8','2','2.5'],'1.55')}
       ${select('marginBottom','Интервал после абзаца',[['0','0 em'],['0.42','0,42 em'],['0.75','0,75 em'],['1','1 em'],['1.5','1,5 em']],'0.42')}
       ${command('outdent','Уменьшить отступ')}${command('indent','Увеличить отступ')}
-      ${action('studio-margins','Параметры листа')}${action('studio-toggle-grid','Сетка')}`],
+      ${action('studio-margins','Параметры листа')}${action('studio-templates','Шаблоны')}${action('studio-page-role','Тип страницы')}${action('studio-toggle-grid','Сетка')}`],
     ['images','Изображения',`${action('studio-open-upload','Загрузить')}${action('studio-focus-media','Медиатека и свойства')}
       ${action('canvas-full-page','Во весь лист')}${action('canvas-photo-layer','За текстом','data-layer="behind"')}
       ${action('canvas-photo-layer','Поверх текста','data-layer="above"')}${action('canvas-photo-layer','Обтекание','data-layer="wrap"')}`],

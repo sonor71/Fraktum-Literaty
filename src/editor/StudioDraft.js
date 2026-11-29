@@ -1,3 +1,4 @@
+import {publicationDetails} from '../publishing/PublicationModel.js';
 import {serializeWorkContent} from './MediaModel.js';
 import {decodeDraftRecovery,encodeDraftRecovery} from './DraftCompression.js';
 import {assertPersistableDocument} from './Serialization.js';
@@ -41,6 +42,9 @@ export function studioCommitPayload(snapshot,action,kind){
   };
   const content=serializeWorkContent(structuredClone(snapshot));
   delete content.mediaLibrary;
+  const details=publicationDetails(snapshot.publication);
+  const {comment,...publicDetails}=details;
+  content.publication=publicDetails;
   if(editorMode==='book')delete content.documentPages;
   else delete content.bookPages;
   return assertPersistableDocument({

@@ -1,3 +1,7 @@
+import {alignedPosition,groupDelta} from './editor/CanvasGeometry.js';
+import {normalizedTextStyle,pageRoles,studioStyles,styleDialog,templates} from './editor/StudioStyles.js';
+import {publicationForm,publicationInput} from './publishing/PublicationView.js';
+import {applyPlanningCard,applyPlanningLink,planningForm,planningOf} from './editor/StudioPlanning.js';
 import {manuscriptStats,recordWritingDelta} from './editor/ManuscriptStats.js';
 import {exportForm,exportWarnings} from './publishing/ExportView.js';
 import {importFileForm,importPreview} from './publishing/ImportView.js';
@@ -31,7 +35,7 @@ import {captureTextAnchor} from './annotations/TextAnchor.js';
 import {mountRichText,runTextCommand,applyTextTool,textTools,setTextExclusions,textSnapshot,focusText,readTextDocument,readImportedDocument,findText,replaceDocumentText,paginateBody,insertInlineIllustration,joinTextDocuments,updateTextDocument} from './editor/RichText.js';
 import {sanitizeHtml} from './security/SanitizeHtml.js';
 import {advanceSession,createLocalSession,validateSessionSize} from './evaluation/EvaluationService.js';
-import {fetchCloudPost} from './cloud.js';
+import {fetchCloudPost,fetchStudioHistory,fetchStudioVersion,createStudioCheckpoint} from './cloud.js';
 import {NAVIGATION_PAGES,routeFromLocation,routeUrl,transitionPage} from './navigation/Navigation.js';
 import {sharePost} from './navigation/SharePost.js';
 import {ChatController} from './chat/ChatController.js';
@@ -58,6 +62,8 @@ let disconnectReaderPages=null;
 let disconnectReadingProgress=null;
 let wrapResizePending=false;
 let selectedCanvasObject=null;
+const selectedCanvasIds=new Set();
+let canvasSelectionScope=null;
 const PAGE_CANVAS_W=760;
 const PAGE_CANVAS_H=1080;
 const studioTimers=new Map();
@@ -300,6 +306,20 @@ function attachSpecial(){
   });
   const objectList=document.querySelector('#canvasObjectList');
   objectList?.addEventListener('change',()=>selectCanvasObject(document.querySelector(`#freePageCanvas > [data-object-id="${CSS.escape(objectList.value)}"]`)));
+  document.querySelectorAll('[data-canvas-multi]').forEach(input=>input.addEventListener('change',()=>{
+    if(input.checked)selectedCanvasIds.add(input.value);else selectedCanvasIds.delete(input.value);
+    refreshCanvasSelection(document.querySelector(`#freePageCanvas > [data-object-id="${CSS.escape(input.value)}"]`));
+  }));
+  for(const axis of ['X','Y']){
+    const input=document.querySelector(`#canvasExact${axis}`);
+    input?.addEventListener('change',()=>setCanvasCoordinate(axis.toLowerCase(),Number(input.value)));
+  }
+  const ratio=document.querySelector('#canvasKeepRatio');
+  ratio?.addEventListener('change',()=>{
+    if(!selectedCanvasObject||selectedCanvasObject.dataset.locked==='1')return;
+    editorRoot.begin('aspect ratio');selectedCanvasObject.dataset.keepRatio=ratio.checked?'1':'0';
+    syncCanvasDomToState();editorRoot.commit();
+  });
   const upload=document.querySelector('#mediaUpload'); if(upload) upload.addEventListener('change',handleMediaUpload);
   const legacyUpload=document.querySelector('#legacyMediaUpload');if(legacyUpload)legacyUpload.addEventListener('change',async event=>{const file=event.target.files?.[0];if(file)await restoreLegacyMedia(file);});
   attachDialogControls(document);
@@ -543,7 +563,7 @@ function applyCanvasObjectGeometry(obj){
   obj.style.left=canvasPercent(x,PAGE_CANVAS_W);obj.style.top=`calc(${canvasPercent(y,PAGE_CANVAS_H)} / var(--sheet-overflow,1))`;obj.style.width=canvasPercent(w,PAGE_CANVAS_W);obj.style.height=obj.dataset.role==='body'?canvasPercent(h,PAGE_CANVAS_H):`calc(${canvasPercent(h,PAGE_CANVAS_H)} / var(--sheet-overflow,1))`;obj.style.setProperty('--object-order',String(Number(obj.dataset.z)||1));obj.style.transform=`rotate(${r}deg)`;
 }
 function serializeCanvasObject(obj,old={}){
-  const base={...old,id:obj.dataset.objectId,type:obj.dataset.objectType||old.type||'text',x:Number(obj.dataset.x)||0,y:Number(obj.dataset.y)||0,w:Number(obj.dataset.w)||100,h:Number(obj.dataset.h)||100,z:Number(obj.dataset.z)||1,rotation:Number(obj.dataset.rotation)||0,locked:obj.dataset.locked==='1'};
+  const base={...old,id:obj.dataset.objectId,type:obj.dataset.objectType||old.type||'text',x:Number(obj.dataset.x)||0,y:Number(obj.dataset.y)||0,w:Number(obj.dataset.w)||100,h:Number(obj.dataset.h)||100,z:Number(obj.dataset.z)||1,rotation:Number(obj.dataset.rotation)||0,locked:obj.dataset.locked==='1',groupId:obj.dataset.groupId||null,keepRatio:obj.dataset.keepRatio!=='0'};
   if(base.type==='image'){
     const img=obj.querySelector('img');
     return normalizeMediaObject({...base,width:base.w,height:base.h,zIndex:base.z,assetId:old.assetId||'',storagePath:old.storagePath||'',url:old.url||old.src||img?.getAttribute('src')||'',alt:img?.getAttribute('alt')||old.alt||'',caption:obj.dataset.caption||'',layoutMode:obj.dataset.layoutMode||old.layoutMode||'free',wrapMode:obj.dataset.wrapMode||old.wrapMode||'around',fit:obj.dataset.fit||old.fit||'cover',radius:Number(obj.dataset.radius)||0,opacity:obj.dataset.opacity==null?(old.opacity??1):Number(obj.dataset.opacity),gap:Number(obj.dataset.gap??14)},obj.closest('.page-composition')?.dataset.pageId||'');
@@ -563,12 +583,72 @@ function syncCanvasDomToState(){
   if(roleText.author)ctx.page.author=roleText.author;
   if(roleText.year)ctx.page.year=roleText.year;
 }
-function selectCanvasObject(obj){
-  document.querySelectorAll('#freePageCanvas > .canvas-object.is-selected').forEach(x=>x.classList.remove('is-selected'));
-  selectedCanvasObject=obj||null;
-  if(obj){obj.classList.add('is-selected');update(s=>s.ui.canvasSelectedObjectId=obj.dataset.objectId,{persist:false});}
-  else update(s=>s.ui.canvasSelectedObjectId=null,{persist:false});
+function selectCanvasObject(obj,{extend=false}={}){
+  const canvas=document.querySelector('#freePageCanvas');
+  const scope=canvas?.dataset.pageId||null;
+  if(scope!==canvasSelectionScope){selectedCanvasIds.clear();canvasSelectionScope=scope;}
+  if(!obj||!extend)selectedCanvasIds.clear();
+  if(obj){
+    const id=obj.dataset.objectId;
+    if(extend&&selectedCanvasIds.has(id))selectedCanvasIds.delete(id);
+    else selectedCanvasIds.add(id);
+    const group=obj.dataset.groupId;
+    if(group&&!extend)for(const candidate of canvas.querySelectorAll(':scope > .canvas-object')){
+      if(candidate.dataset.groupId===group)selectedCanvasIds.add(candidate.dataset.objectId);
+    }
+  }
+  refreshCanvasSelection(obj);
+}
+
+function refreshCanvasSelection(primary=null){
+  const canvas=document.querySelector('#freePageCanvas');
+  const elements=[...canvas?.querySelectorAll(':scope > .canvas-object')||[]];
+  for(const element of elements)element.classList.toggle('is-selected',selectedCanvasIds.has(element.dataset.objectId));
+  selectedCanvasObject=selectedCanvasIds.has(primary?.dataset.objectId)?primary:elements.find(element=>selectedCanvasIds.has(element.dataset.objectId))||null;
+  state.ui.canvasSelectedObjectId=selectedCanvasObject?.dataset.objectId||null;
+  document.querySelectorAll('[data-canvas-multi]').forEach(input=>{input.checked=selectedCanvasIds.has(input.value);});
   updateCanvasInspector();
+}
+
+function canvasGeometry(element){
+  return {element,x:Number(element.dataset.x)||0,y:Number(element.dataset.y)||0,w:Number(element.dataset.w)||100,h:Number(element.dataset.h)||100};
+}
+
+function setGroupAction(action){
+  const ctx=currentCanvasState();
+  if(!ctx)return;
+  const canvas=document.querySelector('#freePageCanvas');
+  const selected=[...canvas.querySelectorAll(':scope > .canvas-object')].filter(item=>selectedCanvasIds.has(item.dataset.objectId)&&
+    item.dataset.locked!=='1'&&item.dataset.role!=='body');
+  if(action!=='ungroup'&&selected.length<2){notify('Выберите несколько доступных объектов.');return;}
+  if(!selected.length)return;
+  editorRoot.begin(action);
+  if(action==='align'){
+    const models=selected.map(canvasGeometry);
+    const alignment=document.querySelector('#canvasGroupAlignment').value;
+    for(const shape of models){
+      const {x,y}=alignedPosition(models,shape,alignment);
+      shape.element.dataset.x=String(x);shape.element.dataset.y=String(y);
+      if(shape.element.dataset.objectType==='image')shape.element.dataset.layoutMode='free';
+      applyCanvasObjectGeometry(shape.element);
+    }
+  }else{
+    const group=action==='group'?crypto.randomUUID():'';
+    for(const element of selected)element.dataset.groupId=group;
+  }
+  syncCanvasDomToState();editorRoot.commit();
+  attachCanvasWrapProxies();updateCanvasInspector();
+}
+
+function setCanvasCoordinate(axis,value){
+  const object=selectedCanvasObject;
+  if(!object||object.dataset.locked==='1'||object.dataset.role==='body'||!Number.isFinite(value))return;
+  editorRoot.begin('coordinate');
+  const geometry=canvasGeometry(object);
+  object.dataset[axis]=String(clampCanvas(value,0,axis==='x'?PAGE_CANVAS_W-geometry.w:PAGE_CANVAS_H-geometry.h));
+  if(object.dataset.objectType==='image')object.dataset.layoutMode='free';
+  applyCanvasObjectGeometry(object);
+  syncCanvasDomToState();editorRoot.commit();attachCanvasWrapProxies();updateCanvasInspector();
 }
 function updateCanvasInspector(){
   const empty=document.querySelector('#canvasObjectEmpty'),box=document.querySelector('#canvasObjectControls');
@@ -577,6 +657,12 @@ function updateCanvasInspector(){
   const objectList=document.querySelector('#canvasObjectList');
   if(objectList)objectList.value=obj?.dataset.objectId||'';
   empty.hidden=!!obj;box.hidden=!obj;if(!obj)return;
+  for(const axis of ['X','Y']){
+    const input=document.querySelector(`#canvasExact${axis}`);
+    if(input){input.value=Number(obj.dataset[axis.toLowerCase()]||0).toFixed(1);input.disabled=obj.dataset.locked==='1'||obj.dataset.role==='body';}
+  }
+  const ratio=document.querySelector('#canvasKeepRatio');
+  if(ratio){ratio.checked=obj.dataset.keepRatio!=='0';ratio.disabled=obj.dataset.locked==='1';}
   const isImage=obj.dataset.objectType==='image';
   box.querySelectorAll('[data-image-only]').forEach(button=>button.hidden=!isImage);
   const kind=document.querySelector('#canvasObjectKind');if(kind)kind.textContent=isImage?'Фото / изображение':'Текстовый блок';
@@ -609,20 +695,51 @@ function clearCanvasGuides(canvas){canvas?.classList.remove('show-guide-v','show
 function finishCanvasObjectGesture(obj,canvas){
   obj?.classList.remove('is-dragging','is-resizing','is-rotating');clearCanvasGuides(canvas);syncCanvasDomToState();editorRoot.commit();save();attachCanvasWrapProxies();updateCanvasInspector();
 }
-function startCanvasDrag(e,obj){
-  if(!obj||obj.dataset.locked==='1'||e.button!==0)return;e.preventDefault();e.stopPropagation();editorRoot.begin('move');
-  const canvas=obj.closest('#freePageCanvas');if(!canvas)return;selectCanvasObject(obj);obj.classList.add('is-dragging');
-  if(obj.dataset.objectType==='image')obj.dataset.layoutMode='free';
-  const start=canvasPointerToUnits(canvas,e.clientX,e.clientY),ox=Number(obj.dataset.x)||0,oy=Number(obj.dataset.y)||0,w=Number(obj.dataset.w)||100,h=Number(obj.dataset.h)||100;
-  const target=e.currentTarget;try{target.setPointerCapture(e.pointerId);}catch{}
-  const move=ev=>{const pt=canvasPointerToUnits(canvas,ev.clientX,ev.clientY);let x=clampCanvas(ox+pt.x-start.x,0,PAGE_CANVAS_W-w),y=clampCanvas(oy+pt.y-start.y,0,PAGE_CANVAS_H-h);if(state.ui.studioGrid&&!ev.altKey){x=clampCanvas(Math.round(x/10)*10,0,PAGE_CANVAS_W-w);y=clampCanvas(Math.round(y/10)*10,0,PAGE_CANVAS_H-h);}obj.dataset.x=String(x);obj.dataset.y=String(y);const guides=showCanvasGuides(canvas,obj);if(guides.vx&&!ev.altKey)obj.dataset.x=String(PAGE_CANVAS_W/2-w/2);if(guides.hy&&!ev.altKey)obj.dataset.y=String(PAGE_CANVAS_H/2-h/2);applyCanvasObjectGeometry(obj);attachCanvasWrapProxies();};
-  const up=ev=>{try{target.releasePointerCapture(ev.pointerId);}catch{}target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',up);target.removeEventListener('pointercancel',up);finishCanvasObjectGesture(obj,canvas);};
+function startCanvasDrag(event,object){
+  if(!object||object.dataset.locked==='1'||event.button!==0)return;
+  event.preventDefault();event.stopPropagation();
+  const canvas=object.closest('#freePageCanvas');
+  if(!canvas)return;
+  editorRoot.begin('move');
+  if(!selectedCanvasIds.has(object.dataset.objectId))selectCanvasObject(object);
+  object.classList.add('is-dragging');
+  const members=[...canvas.querySelectorAll(':scope > .is-selected')].filter(element=>element.dataset.locked!=='1'&&
+    (element===object||element.dataset.role!=='body')).map(canvasGeometry);
+  const primary=members.find(member=>member.element===object);
+  if(!primary){editorRoot.cancel();return;}
+  for(const {element} of members)if(element.dataset.objectType==='image')element.dataset.layoutMode='free';
+  const start=canvasPointerToUnits(canvas,event.clientX,event.clientY);
+  const target=event.currentTarget;
+  try{target.setPointerCapture(event.pointerId);}catch{}
+  const move=gesture=>{
+    const point=canvasPointerToUnits(canvas,gesture.clientX,gesture.clientY);
+    let dx=point.x-start.x,dy=point.y-start.y;
+    if(state.ui.studioGrid&&!gesture.altKey){
+      dx=Math.round((primary.x+dx)/10)*10-primary.x;
+      dy=Math.round((primary.y+dy)/10)*10-primary.y;
+    }
+    const centerX=PAGE_CANVAS_W/2-primary.w/2,centerY=PAGE_CANVAS_H/2-primary.h/2;
+    if(!gesture.altKey&&Math.abs(primary.x+dx-centerX)<7)dx=centerX-primary.x;
+    if(!gesture.altKey&&Math.abs(primary.y+dy-centerY)<7)dy=centerY-primary.y;
+    const difference=groupDelta(members,dx,dy);
+    for(const {element,x,y} of members){
+      element.dataset.x=String(x+difference.x);
+      element.dataset.y=String(y+difference.y);
+      applyCanvasObjectGeometry(element);
+    }
+    showCanvasGuides(canvas,object);attachCanvasWrapProxies();
+  };
+  const up=gesture=>{
+    try{target.releasePointerCapture(gesture.pointerId);}catch{}
+    target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',up);target.removeEventListener('pointercancel',up);
+    finishCanvasObjectGesture(object,canvas);
+  };
   target.addEventListener('pointermove',move);target.addEventListener('pointerup',up);target.addEventListener('pointercancel',up);
 }
 function startCanvasResize(e,obj,dir){
   if(!obj||obj.dataset.locked==='1'||e.button!==0)return;e.preventDefault();e.stopPropagation();editorRoot.begin('resize');const canvas=obj.closest('#freePageCanvas');if(!canvas)return;selectCanvasObject(obj);obj.classList.add('is-resizing');
   const start=canvasPointerToUnits(canvas,e.clientX,e.clientY),ox=Number(obj.dataset.x)||0,oy=Number(obj.dataset.y)||0,ow=Number(obj.dataset.w)||100,oh=Number(obj.dataset.h)||100,ratio=ow/Math.max(1,oh),isImage=obj.dataset.objectType==='image';const target=e.currentTarget;try{target.setPointerCapture(e.pointerId);}catch{}
-  const move=ev=>{const pt=canvasPointerToUnits(canvas,ev.clientX,ev.clientY);let dx=pt.x-start.x,dy=pt.y-start.y,x=ox,y=oy,w=ow,h=oh;const minW=isImage?60:90,minH=isImage?50:48;if(dir.includes('e'))w=Math.max(minW,ow+dx);if(dir.includes('s'))h=Math.max(minH,oh+dy);if(dir.includes('w')){w=Math.max(minW,ow-dx);x=ox+(ow-w);}if(dir.includes('n')){h=Math.max(minH,oh-dy);y=oy+(oh-h);}if(isImage&&!ev.shiftKey&&dir.length===2){if(Math.abs(dx)>Math.abs(dy)){h=w/ratio;if(dir.includes('n'))y=oy+oh-h;}else{w=h*ratio;if(dir.includes('w'))x=ox+ow-w;}}w=clampCanvas(w,minW,PAGE_CANVAS_W);h=clampCanvas(h,minH,PAGE_CANVAS_H);x=clampCanvas(x,0,PAGE_CANVAS_W-w);y=clampCanvas(y,0,PAGE_CANVAS_H-h);obj.dataset.x=String(x);obj.dataset.y=String(y);obj.dataset.w=String(w);obj.dataset.h=String(h);applyCanvasObjectGeometry(obj);attachCanvasWrapProxies();};
+  const move=ev=>{const pt=canvasPointerToUnits(canvas,ev.clientX,ev.clientY);let dx=pt.x-start.x,dy=pt.y-start.y,x=ox,y=oy,w=ow,h=oh;const minW=isImage?60:90,minH=isImage?50:48;if(dir.includes('e'))w=Math.max(minW,ow+dx);if(dir.includes('s'))h=Math.max(minH,oh+dy);if(dir.includes('w')){w=Math.max(minW,ow-dx);x=ox+(ow-w);}if(dir.includes('n')){h=Math.max(minH,oh-dy);y=oy+(oh-h);}if(isImage&&obj.dataset.keepRatio!=='0'&&!ev.shiftKey&&dir.length===2){if(Math.abs(dx)>Math.abs(dy)){h=w/ratio;if(dir.includes('n'))y=oy+oh-h;}else{w=h*ratio;if(dir.includes('w'))x=ox+ow-w;}}w=clampCanvas(w,minW,PAGE_CANVAS_W);h=clampCanvas(h,minH,PAGE_CANVAS_H);x=clampCanvas(x,0,PAGE_CANVAS_W-w);y=clampCanvas(y,0,PAGE_CANVAS_H-h);obj.dataset.x=String(x);obj.dataset.y=String(y);obj.dataset.w=String(w);obj.dataset.h=String(h);applyCanvasObjectGeometry(obj);attachCanvasWrapProxies();};
   const up=ev=>{try{target.releasePointerCapture(ev.pointerId);}catch{}target.removeEventListener('pointermove',move);target.removeEventListener('pointerup',up);target.removeEventListener('pointercancel',up);finishCanvasObjectGesture(obj,canvas);};target.addEventListener('pointermove',move);target.addEventListener('pointerup',up);target.addEventListener('pointercancel',up);
 }
 function startCanvasRotate(e,obj){
@@ -731,7 +848,8 @@ function commitTextChange(ctx,object,editor,initial,shrinking=false){
 }
 
 function attachCanvasInteractions(){
-  const canvas=document.querySelector('#freePageCanvas');if(!canvas){selectedCanvasObject=null;return;}
+  const canvas=document.querySelector('#freePageCanvas');if(!canvas){selectedCanvasObject=null;selectedCanvasIds.clear();return;}
+  if(canvas.dataset.pageId!==canvasSelectionScope){selectedCanvasIds.clear();canvasSelectionScope=canvas.dataset.pageId;}
   canvas.addEventListener('pointerdown',e=>{if(e.target===canvas||e.target.classList.contains('page-background-image'))selectCanvasObject(null);});
   canvas.addEventListener('dblclick',e=>{if(e.target.closest('.canvas-object'))return;const pt=canvasPointerToUnits(canvas,e.clientX,e.clientY);addCanvasTextObject('text',pt.x,pt.y);});
   canvas.addEventListener('dragover',e=>{if([...e.dataTransfer?.items||[]].some(i=>i.type?.startsWith('image/'))){e.preventDefault();canvas.classList.add('is-file-over');}});
@@ -739,7 +857,11 @@ function attachCanvasInteractions(){
   canvas.addEventListener('drop',handleCanvasImageDrop);
   canvas.addEventListener('paste',handleCanvasImagePaste);
   canvas.querySelectorAll(':scope > .canvas-object').forEach(obj=>{
-    addCanvasChrome(obj);obj.addEventListener('pointerdown',e=>{selectCanvasObject(obj);if(obj.dataset.objectType==='image'&&!e.target.closest('.canvas-object-chrome')&&obj.dataset.locked!=='1')startCanvasDrag(e,obj);},true);
+    addCanvasChrome(obj);obj.addEventListener('pointerdown',e=>{
+      if(e.shiftKey&&obj.dataset.role!=='body'){e.preventDefault();selectCanvasObject(obj,{extend:true});return;}
+      if(!selectedCanvasIds.has(obj.dataset.objectId))selectCanvasObject(obj);
+      else refreshCanvasSelection(obj);
+      if(obj.dataset.objectType==='image'&&!e.target.closest('.canvas-object-chrome')&&obj.dataset.locked!=='1')startCanvasDrag(e,obj);},true);
     const frame=obj.querySelector('.canvas-text-frame');
     const object=currentCanvasState()?.canvas.objects.find(item=>item.id===obj.dataset.objectId);
     if(!frame||!object)return;
@@ -1452,6 +1574,164 @@ async function downloadManuscript(form){
   closeModal();
 }
 
+function openStudioStyles(id='body'){
+  const work=currentCanvasState()?.w;
+  if(work)openModal(styleDialog(work,id),'wide');
+}
+
+function reflowStyledSheets(work,styleId){
+  const context=currentCanvasState();
+  if(context?.w!==work||work.editorMode!=='document')return;
+  const source=workPages(work);
+  const touched=source.flatMap((page,index)=>page.canvas.objects.some(object=>object.role==='body'&&
+    object.html?.includes(`data-studio-style="${styleId}"`))?[index]:[]);
+  if(!touched.length){render();return;}
+  const from=touched[0],to=touched.at(-1)+1;
+  const selected=source[context.idx].id;
+  const replacement=source.slice(from,to).flatMap((page,offset)=>touched.includes(from+offset)
+    ?measureStudioSheet({...structuredClone(page),overflowRatio:1},work):[page]);
+  const relocated=replacement.findIndex(page=>page.id===selected);
+  editorRoot.splice(from,to-from,replacement,{index:relocated>=0?from+relocated:context.idx+(context.idx>=to?replacement.length-(to-from):0)});
+}
+
+function saveStudioStyle(form){
+  const work=currentCanvasState()?.w;
+  if(!work)return;
+  const fields=Object.fromEntries(new FormData(form));
+  const id=fields.styleId==='new'?`s-${crypto.randomUUID()}`:fields.styleId;
+  const styles=studioStyles(work.textStyles);
+  if(fields.styleId!=='new'&&!Object.hasOwn(styles,id))return;
+  work.textStyles={...work.textStyles,[id]:normalizedTextStyle(fields,styles[id])};
+  scheduleStudioAutosave(work);
+  reflowStyledSheets(work,id);
+  openStudioStyles(id);
+}
+
+async function applyStudioStyle(id){
+  const work=currentCanvasState()?.w;
+  if(!work||!Object.hasOwn(studioStyles(work.textStyles),id))return;
+  work.textStyles??={};
+  await closeModal();
+  // Apply the selector before ProseMirror measures the newly styled paragraph.
+  const canvas=document.querySelector('#freePageCanvas');
+  if(canvas&&!canvas.querySelector(':scope > style')){
+    const template=document.createElement('template');
+    template.innerHTML=pages.renderPageComposition(currentCanvasState().page,work,{editable:true});
+    const css=template.content.querySelector('style');
+    if(css)canvas.prepend(css);
+  }
+  applyEditorTool('studioStyle',id);
+}
+
+function duplicateOrDeleteStyle(operation,id){
+  const work=currentCanvasState()?.w;
+  const style=work&&studioStyles(work.textStyles)[id];
+  if(!style)return;
+  if(operation==='duplicate'){
+    const copy=`s-${crypto.randomUUID()}`;
+    work.textStyles={...work.textStyles,[copy]:{...style,name:`${style.name} — копия`}};
+    scheduleStudioAutosave(work);openStudioStyles(copy);return;
+  }
+  if(!id.startsWith('s-')||!window.confirm('Удалить стиль? Связанные абзацы вернутся к обычному оформлению, ручные настройки сохранятся.'))return;
+  delete work.textStyles[id];
+  scheduleStudioAutosave(work);
+  reflowStyledSheets(work,id);
+  openStudioStyles();
+}
+
+function openStudioTemplates(){
+  openModal(`<h2>Шаблон оформления</h2><form id="studioTemplateForm" class="publishing-form">
+    <label>Шаблон<select name="template">${Object.entries(templates).map(([id,item])=>`<option value="${id}">${item.name}</option>`).join('')}</select></label>
+    <p>Шаблон меняет фон бумаги, размер листа и базовый стиль текущей раскладки. Текст, изображения и ручное форматирование сохраняются.</p>
+    <button class="primary" type="submit">Применить</button></form>`);
+}
+
+function applyStudioTemplate(form){
+  const ctx=currentCanvasState();
+  const template=templates[new FormData(form).get('template')];
+  if(!ctx||!template)return;
+  const {w:work}=ctx;
+  const style=normalizedTextStyle({...template,name:'Основной текст'});
+  work.textStyles={...work.textStyles,body:style};
+  const source=workPages(work);
+  const replacement=[];
+  let selected=ctx.idx;
+  for(const [index,original] of source.entries()){
+    const page=structuredClone(original);
+    page.paper=normalizePaper({format:template.format});
+    page.canvas.background.color=template.paper;delete page.overflowRatio;
+    const body=page.canvas.objects.find(object=>object.role==='body');
+    if(body&&!body.locked){
+      const doc=readTextDocument(body).toJSON();
+      function apply(node){
+        if(['paragraph','heading'].includes(node.type)&&!node.attrs?.studioStyle)node.attrs={...node.attrs,studioStyle:node.type==='heading'?'chapter':'body'};
+        for(const child of node.content||[])apply(child);
+      }
+      apply(doc);
+      assignPageText(page,body,readTextDocument({textDocument:{version:1,doc}}));
+    }
+    if(index===ctx.idx)selected=replacement.length;
+    replacement.push(...(work.editorMode==='document'?measureStudioSheet(page,work):[page]));
+  }
+  closeModal();editorRoot.splice(0,source.length,replacement,{index:selected});
+}
+
+function openPageRoleDialog(){
+  openModal(`<h2>Добавить книжную страницу</h2><form id="studioPageRoleForm" class="publishing-form">
+    <label>Тип<select name="role">${Object.entries(pageRoles).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label>
+    <label>Собственное название<input name="label" maxlength="120"></label>
+    <button class="primary" type="submit">Добавить страницу</button></form>`);
+}
+
+function addPageRole(form){
+  const ctx=currentCanvasState();
+  const fields=new FormData(form);
+  const role=fields.get('role');
+  if(!ctx||!Object.hasOwn(pageRoles,role))return;
+  const label=String(fields.get('label')||'').trim()||pageRoles[role];
+  const type=role==='front'?'cover':role==='title'?'title':'content';
+  const page=makeCanvasPage(type,esc(ctx.w.title),esc(ctx.w.author));
+  page.label=label;page.pageRole=role;
+  if(role==='chapter')page.chapter={id:crypto.randomUUID(),title:label,level:1};
+  const index=role==='back'?workPages(ctx.w).length:ctx.idx+1;
+  closeModal();editorRoot.splice(index,0,[page],{index});
+}
+
+let planningFilter='';
+function openStudioPlanning(card=''){
+  const work=currentCanvasState()?.w;
+  if(work)openModal(planningForm(work,card,planningFilter),'wide');
+}
+
+async function saveStudioPlanningCard(form){
+  const work=currentCanvasState()?.w;
+  const actor=state.user?.id;
+  if(!work||work.authorId!==actor)return;
+  const fields=new FormData(form);
+  const file=fields.get('image');
+  const asset=file?.size?await uploadStudioAsset(file,work.draftId,actor):null;
+  if(!form.isConnected||currentCanvasState()?.w!==work||state.user?.id!==actor)return;
+  const result=applyPlanningCard(work.planning,fields,asset?.url);
+  work.planning=result.planning;
+  if(asset)work.mediaLibrary.push(asset);
+  scheduleStudioAutosave(work);
+  openStudioPlanning(result.id);
+}
+
+function deletePlanningItem(type,id){
+  const work=currentCanvasState()?.w;
+  if(!work)return;
+  const collection=planningOf(work.planning);
+  if(type==='card'){
+    if(!window.confirm('Удалить карточку и все связи с ней?'))return;
+    collection.cards=collection.cards.filter(item=>item.id!==id);
+    collection.links=collection.links.filter(item=>item.from!==id&&item.to!==id);
+  }else collection.links=collection.links.filter(item=>item.id!==id);
+  work.planning=collection;
+  scheduleStudioAutosave(work);
+  openStudioPlanning();
+}
+
 function openStudioStatistics(){
   const work=currentCanvasState()?.w;
   if(!work)return;
@@ -1681,13 +1961,145 @@ function notificationCenter(){
 function reportDialog(targetType,targetId){
   openModal(`<h2>Пожаловаться</h2><p class="muted">Жалоба попадёт в закрытую очередь модерации FRAKTUM.</p><form id="reportForm"><input type="hidden" name="targetType" value="${esc(targetType)}"><input type="hidden" name="targetId" value="${esc(targetId)}"><label>Причина<select name="reason"><option>Спам</option><option>Оскорбления</option><option>Нарушение авторских прав</option><option>Опасный или запрещённый контент</option><option>Другое</option></select></label><label>Комментарий<textarea name="details" rows="4" placeholder="Что произошло?"></textarea></label><button class="primary wide">Отправить жалобу</button></form>`);
 }
-function publishChecklistDialog(){
-  const x=collectEditor();if(!x)return;
-  const w=state.studioWorks.find(z=>z.id===x.id);if(!w)return;
-  const checks=[['Название',!!x.title],['Описание',x.summary.length>=20],['Жанр',x.genres.length>0],['Текст',x.content.trim().length>=100],['Обложка',!!(w.cover&& !w.cover.includes('reading-cover'))]];
-  const ready=checks.slice(0,-1).every(([,valid])=>valid);
-  openModal(`<div class="publish-checklist"><span class="eyebrow">Публикация</span><h2>${esc(x.title||'Без названия')}</h2><p>Проверьте карточку произведения перед отправкой в раздел «Читать».</p><div class="publish-checks">${checks.map(([label,ok])=>`<div class="${ok?'ok':'warn'}"><b>${ok?'✓':'!'} ${label}</b><span>${ok?'готово':label==='Обложка'?'можно опубликовать и добавить позже':'нужно заполнить'}</span></div>`).join('')}</div><div class="modal-actions"><button data-action="close-modal">Вернуться</button><button data-action="preview-work">Предпросмотр</button><button class="primary" data-action="confirm-publish-work" ${ready?'':'disabled'}>${w.publicationStatus==='published'?'Обновить публикацию':'Опубликовать'}</button></div></div>`,'wide');
+function publishChecklistDialog(values=null){
+  const work=captureStudioDraft();
+  if(!work)return;
+  openModal(publicationForm(values?{...work,...values}:work,state.catalogs),'wide');
+  attachPublicationControls();
 }
+
+function attachPublicationControls(){
+  const form=document.querySelector('#studioPublicationForm');
+  if(!form)return;
+  const confirm=form.querySelector('[data-action="confirm-publish-work"]');
+  form.elements.visibility.addEventListener('change',()=>{
+    confirm.textContent=form.elements.visibility.value==='draft'?'Сохранить черновик':'Опубликовать';
+  });
+}
+
+async function confirmStudioPublication(button){
+  const form=button.closest('#studioPublicationForm');
+  const work=captureStudioDraft();
+  if(!form||!work)return;
+  if(!form.reportValidity())return;
+  const {values,visibility}=publicationInput(work,state.catalogs,new FormData(form));
+  if(visibility==='draft'){
+    Object.assign(work,values);
+    scheduleStudioAutosave(work);
+    await closeModal();render();return;
+  }
+  return saveWork('published',undefined,values);
+}
+
+let previewEdition=null;
+function showReaderEdition(work,index=0,returnTo='studio'){
+  const sheets=workPages(work);
+  const current=Math.max(0,Math.min(index,sheets.length-1));
+  previewEdition={work,index:current,returnTo};
+  openModal(`<h2>Вид читателя</h2><div class="preview-work-card"><img ${workImageAttributes(work.cover,{fallback:'/assets/home/reading-cover.png'})} alt="">
+    <div><h3>${esc(work.title)}</h3><p>${esc(work.author||'')}</p><p>${esc(work.summary||'')}</p></div></div>
+    <div class="modal-actions"><button type="button" data-action="studio-edition-turn" data-step="-1" ${current===0?'disabled':''}>Назад</button>
+      <span>Лист ${current+1} из ${sheets.length}</span>
+      <button type="button" data-action="studio-edition-turn" data-step="1" ${current===sheets.length-1?'disabled':''}>Вперёд</button></div>
+    <div class="studio-sheet-preview">${pages.renderPageComposition(sheets[current],work,{variant:'reader',number:current+1})}</div>
+    <button type="button" data-action="studio-edition-return">Вернуться</button>`,'wide');
+  attachCanvasWrapProxies(modalLifecycle.node);
+}
+
+function previewStudioPublication(button){
+  const form=button.closest('#studioPublicationForm');
+  const work=captureStudioDraft();
+  if(!work||!form)return;
+  const fields=new FormData(form);
+  const visibility=fields.get('visibility');
+  fields.set('visibility','draft');
+  const {values}=publicationInput(work,state.catalogs,fields);
+  showReaderEdition({...structuredClone(work),...values,publicationVisibility:visibility},0,'publication');
+}
+
+function restorePublicationPreview(){
+  const prior=previewEdition;
+  if(prior?.returnTo==='publication'){
+    publishChecklistDialog(prior.work);
+    const visibility=document.querySelector('#studioPublicationForm [name=visibility]');
+    if(visibility){visibility.value=prior.work.publicationVisibility||'public';visibility.dispatchEvent(new globalThis.Event('change'));}
+  }else if(prior?.returnTo==='history')void openStudioHistory();
+  else closeModal();
+}
+
+let studioHistorySelection=null;
+async function openStudioHistory(){
+  const work=currentCanvasState()?.w;
+  const actor=state.user?.id;
+  if(!work)return;
+  const history=await fetchStudioHistory(work,actor);
+  if(currentCanvasState()?.w!==work||state.user?.id!==actor)return;
+  studioHistorySelection=null;
+  openModal(`<h2>Версии произведения</h2><form id="studioCheckpointForm" class="publishing-form">
+      <label>Название снимка<input name="name" maxlength="120" required></label>
+      <label>Комментарий автора<textarea name="comment" maxlength="1200" rows="2"></textarea></label>
+      <button class="primary" type="submit">Сохранить приватный снимок</button>
+    </form><h3>Сохранённые версии</h3>
+    ${history.length?`<ol class="publishing-chapters">${history.map(entry=>`<li><button type="button" data-action="studio-version-select" data-id="${esc(entry.id)}" data-kind="${esc(entry.source)}">${esc(entry.name||'Версия')}</button>
+      <small>${entry.source==='checkpoint'?'Приватный снимок':`Публикация №${Number(entry.version)}`} · ${entry.created_at?esc(new Date(entry.created_at).toLocaleString('ru-RU')):''}</small></li>`).join('')}</ol>`:'<p>Сохранённых версий пока нет.</p>'}`,'wide');
+}
+
+async function saveStudioCheckpoint(form){
+  const work=captureStudioDraft();
+  if(!work)return;
+  const fields=new FormData(form);
+  const name=String(fields.get('name')||'').trim();
+  if(!name)throw new Error('Укажите название снимка');
+  const actor=state.user?.id;
+  recordStudioDraft(work);
+  const acknowledged=await persistStudioWork(work);
+  if(!acknowledged||state.user?.id!==actor||!form.isConnected)return;
+  await createStudioCheckpoint(work,actor,{name,comment:String(fields.get('comment')||''),id:crypto.randomUUID()});
+  if(state.user?.id===actor&&form.isConnected)await openStudioHistory();
+}
+
+async function selectStudioVersion(id,source){
+  const work=currentCanvasState()?.w;
+  if(!work)return;
+  const actor=state.user?.id;
+  const model=await fetchStudioVersion(work,actor,source,id);
+  if(currentCanvasState()?.w!==work||state.user?.id!==actor)return;
+  studioHistorySelection={work,model,actor};
+  openModal(`<h2>${esc(model.title||'Сохранённая версия')}</h2><p>${source==='checkpoint'?'Приватный снимок':'Опубликованная версия'}</p>
+    <div class="studio-dialog-actions"><button type="button" data-action="studio-version-preview">Предпросмотр</button>
+      <button type="button" data-action="studio-version-compare">Сравнить текст</button>
+      <button type="button" class="primary" data-action="studio-version-copy">Создать отдельный черновик</button>
+      <button type="button" data-action="studio-history">К списку версий</button></div>
+    <div data-version-diff class="studio-version-diff" aria-live="polite"></div>`,'wide');
+}
+
+async function compareStudioVersion(){
+  const selection=studioHistorySelection;
+  const host=document.querySelector('[data-version-diff]');
+  if(!selection||!host)return;
+  const {compareManuscripts}=await import('./publishing/VersionComparison.js');
+  const old=normalizeWork(structuredClone(selection.model));
+  const result=compareManuscripts(studioPlainText(old),studioPlainText(selection.work));
+  if(!host.isConnected)return;
+  host.innerHTML=result.truncated?'<p>Слишком много различий для просмотра в браузере.</p>':!result.changed?'<p>Текст совпадает.</p>':
+    result.changes.map(change=>`<pre data-change="${change.kind}">${change.kind==='added'?'+':'−'} ${esc(change.text)}</pre>`).join('');
+}
+
+function copyStudioVersion(){
+  const selection=studioHistorySelection;
+  if(!selection||state.user?.id!==selection.actor)return;
+  const {model,work:source}=selection;
+  const mode=model.editorMode==='book'?'book':'document';
+  const title=`${model.title||source.title} — копия версии`;
+  const work=blankStudioWork('work',mode,undefined,title);
+  const {documentPages,bookPages,planning,textStyles,writingStats,publication,language,summary,genres,cover,mediaLibrary}=structuredClone(model);
+  if(documentPages?.length)work.documentPages=documentPages;
+  if(bookPages?.length)work.bookPages=bookPages;
+  Object.assign(work,{planning,textStyles,writingStats,publication,language,summary:summary||source.summary,
+    genres:genres||source.genres,cover:cover||source.cover,mediaLibrary:mediaLibrary||source.mediaLibrary||[]});
+  closeModal();openNewStudioWork(normalizeWork(work));
+}
+
 function previewCurrentWork(){
   const x=collectEditor();if(!x)return;
   const w=state.studioWorks.find(z=>z.id===x.id);if(!w)return;
@@ -1873,6 +2285,15 @@ app.addEventListener('click',withOperation(async e=>{
     catch(error){notify(`Не удалось поделиться: ${error.message}`);}
     return;
   }
+  if(action==='studio-styles'||action==='studio-style-new'){openStudioStyles(action==='studio-style-new'?'new':'body');return;}
+  if(action==='studio-style-apply')return applyStudioStyle(el.dataset.id);
+  if(action==='studio-style-duplicate'||action==='studio-style-delete'){duplicateOrDeleteStyle(action.replace('studio-style-',''),el.dataset.id);return;}
+  if(action==='studio-templates'){openStudioTemplates();return;}
+  if(action==='studio-page-role'){openPageRoleDialog();return;}
+  if(action==='studio-planning'||action==='studio-planning-new'){if(action==='studio-planning')planningFilter='';openStudioPlanning();return;}
+  if(action==='studio-planning-card'){openStudioPlanning(el.dataset.id);return;}
+  if(action==='studio-planning-delete'){deletePlanningItem('card',el.dataset.id);return;}
+  if(action==='studio-planning-unlink'){deletePlanningItem('link',el.dataset.id);return;}
   if(action==='studio-statistics'){openStudioStatistics();return;}
   if(action==='studio-export'){await openManuscriptExport();return;}
   if(action==='studio-import'){openManuscriptImport();return;}
@@ -1902,6 +2323,7 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='studio-margins'){openStudioMargins();return;}
   if(action==='studio-page-mutation'){handleStudioPageMutation(el.dataset.operation,el.dataset.target);return;}
   if(action==='restore-legacy-media'){await restoreLegacyMedia();return;}
+  if(action==='canvas-group'||action==='canvas-ungroup'||action==='canvas-align'){setGroupAction(action.replace('canvas-',''));return;}
   if(action==='canvas-add-text'){const c=document.querySelector('#freePageCanvas');addCanvasTextObject('text',c?PAGE_CANVAS_W*.18:110,c?PAGE_CANVAS_H*.16:150);return;}
   if(action==='canvas-add-note'){addCanvasTextObject('note',120,180);return;}
   if(action==='insert-canvas-media'){addCanvasImageObject(el.dataset.src,el.dataset.name);return;}
@@ -1930,7 +2352,15 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='save-work') return saveWork('draft');
   if(action==='publish-work') return saveWork('published');
   if(action==='open-publish-checklist') return publishChecklistDialog();
-  if(action==='confirm-publish-work'){closeModal();return saveWork('published');}
+  if(action==='confirm-publish-work')return confirmStudioPublication(el);
+  if(action==='studio-publication-preview'){previewStudioPublication(el);return;}
+  if(action==='studio-edition-turn'){if(previewEdition)showReaderEdition(previewEdition.work,previewEdition.index+Number(el.dataset.step),previewEdition.returnTo);return;}
+  if(action==='studio-edition-return')return restorePublicationPreview();
+  if(action==='studio-history')return openStudioHistory();
+  if(action==='studio-version-select')return selectStudioVersion(el.dataset.id,el.dataset.kind);
+  if(action==='studio-version-preview'){if(studioHistorySelection)showReaderEdition(normalizeWork({...structuredClone(studioHistorySelection.work),...structuredClone(studioHistorySelection.model)}),0,'history');return;}
+  if(action==='studio-version-compare')return compareStudioVersion();
+  if(action==='studio-version-copy'){copyStudioVersion();return;}
   if(action==='preview-work'||action==='preview-studio-sheet') return previewCurrentWork();
   if(action==='publish-evaluation'||action==='studio-review-publish') return publishEvaluationDialog();
   if(action==='close-evaluation') return closeEvaluation();
@@ -1959,6 +2389,8 @@ app.addEventListener('click',withOperation(async e=>{
 
 
 app.addEventListener('change',async e=>{
+  if(e.target.matches('[data-studio-style-select]')){openStudioStyles(e.target.value);return;}
+  if(e.target.matches('[data-planning-filter]')){planningFilter=e.target.value;openStudioPlanning();return;}
   if(e.target.matches('#manuscriptExportForm [name="format"]')){
     const work=currentCanvasState()?.w;
     const element=e.target.form.querySelector('[data-export-warnings]');
@@ -1971,6 +2403,18 @@ app.addEventListener('change',async e=>{
 });
 
 app.addEventListener('submit',withOperation(async e=>{
+  if(e.target.id==='studioTextStyleForm'){e.preventDefault();saveStudioStyle(e.target);return;}
+  if(e.target.id==='studioTemplateForm'){e.preventDefault();applyStudioTemplate(e.target);return;}
+  if(e.target.id==='studioPageRoleForm'){e.preventDefault();addPageRole(e.target);return;}
+  if(e.target.id==='studioCheckpointForm'){e.preventDefault();await saveStudioCheckpoint(e.target);return;}
+  if(e.target.id==='studioPublicationForm'){e.preventDefault();await confirmStudioPublication(e.target.querySelector('[data-action=confirm-publish-work]'));return;}
+  if(e.target.id==='studioPlanningCardForm'){e.preventDefault();await saveStudioPlanningCard(e.target);return;}
+  if(e.target.id==='studioPlanningLinkForm'){
+    e.preventDefault();
+    const work=currentCanvasState()?.w;
+    if(work){work.planning=applyPlanningLink(work.planning,new FormData(e.target));scheduleStudioAutosave(work);openStudioPlanning();}
+    return;
+  }
   if(e.target.id==='studioStatsForm'){e.preventDefault();saveStudioStatistics(e.target);return;}
   if(e.target.id==='manuscriptExportForm'){e.preventDefault();await downloadManuscript(e.target);return;}
   if(e.target.id==='manuscriptFileForm'){e.preventDefault();await reviewManuscript(e.target);return;}
@@ -2196,7 +2640,8 @@ async function deleteAnnotation(work,scope,index){const key=`${work}:${scope}`,a
 async function refreshAuthorFeedback(){try{const rows=await fetchAuthorFeedback();update(s=>s.authorFeedback=rows||[],{persist:false});}catch(error){reportSyncIssue('feedback sync',error);}}
 
 function reviewDialog(workId,scope='full'){
-  const w=reviewTarget(workId,scope); if(!w){showFeedback('Версия произведения недоступна. Обновите каталог.');return;} const existing=state.reviews.find(r=>r.workId===workId&&r.versionId===w.cloudVersionId&&r.authorId===state.user.id&&((r.scope||'evaluation')===scope));
+  const w=reviewTarget(workId,scope);
+  if(scope==='full'&&w?.publication?.reviews==='closed'){notify('Рецензии на эту версию закрыты.');return;} if(!w){showFeedback('Версия произведения недоступна. Обновите каталог.');return;} const existing=state.reviews.find(r=>r.workId===workId&&r.versionId===w.cloudVersionId&&r.authorId===state.user.id&&((r.scope||'evaluation')===scope));
   openModal(`<h2>${existing?'Изменить рецензию':'Полноценная рецензия'}</h2><p>${esc(w.title)} · версия ${esc(w.version)}</p><form id="reviewForm"><input type="hidden" name="workId" value="${w.id}"><input type="hidden" name="scope" value="${scope}"><input type="hidden" name="versionId" value="${esc(w.cloudVersionId)}"><label>Общая оценка<select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}" ${existing?.rating===n?'selected':''}>${n} / 5</option>`).join('')}</select></label><div class="rating-grid">${FEEDBACK_CATEGORIES.map(c=>`<label>${c}<select name="cat:${c}">${[5,4,3,2,1].map(n=>`<option value="${n}" ${existing?.categories?.[c]===n?'selected':''}>${n}</option>`).join('')}</select></label>`).join('')}</div><label>Общее мнение<textarea name="comment" rows="7" minlength="30" required placeholder="Минимум 30 символов. Что работает, что стоит улучшить и почему?">${esc(existing?.comment||'')}</textarea></label><label class="toggle"><input type="checkbox" name="anonymous" ${existing?.anonymous?'checked':''}> Опубликовать анонимно</label><p class="muted">За полноценную рецензию начисляется XP. Пометки внутри текста также учитываются.</p><button class="primary wide">Опубликовать рецензию</button></form>`,'wide');
 }
 async function submitReview(fd){
@@ -2268,8 +2713,9 @@ function publishEvaluationDialog(){
   openModal(`<h2>Отрывок для оценки</h2><form id="evaluationPublishForm"><label>Текст отрывка<textarea name="excerpt" required rows="8">${esc(work.evaluationText||'')}</textarea></label><p>Читатели увидят этот отрывок, название, тип и жанры.</p><button class="primary wide">Открыть приём рецензий</button></form>`,'wide');
 }
 
-async function saveWork(action='draft',excerpt){
+async function saveWork(action='draft',excerpt,publicationValues){
   const work=captureStudioDraft();
+  if(work&&publicationValues)Object.assign(work,publicationValues);
   if(!work||!work.title){showFeedback('Укажите название.');return;}
   if(excerpt!==undefined){work.evaluationText=excerpt.trim();const input=document.querySelector('#workEditor [name=evaluationText]');if(input)input.value=work.evaluationText;}
   recordStudioDraft(work);

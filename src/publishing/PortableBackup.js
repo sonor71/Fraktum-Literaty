@@ -1,3 +1,4 @@
+import {planningOf} from '../editor/StudioPlanning.js';
 import {writeArchive} from './Archive.js';
 import {bytesToText} from './ImportMarkup.js';
 import {workAssetPath} from '../editor/WorkAsset.js';
@@ -7,9 +8,9 @@ const encode=value=>new globalThis.TextEncoder().encode(value);
 const safeAsset=/^asset-[1-9]\d*$/;
 const textKeys=['title','author','summary','language','kind','editorMode','creationType','contentRating','writingStatus','version','evaluationText'];
 const arrayKeys=['genres','topics','genreIds','audienceIds','tagIds','feedbackWanted'];
-const pageKeys=['id','type','label','title','author','subtitle','year','paper','flow','overflowRatio','chapter'];
+const pageKeys=['id','type','label','title','author','subtitle','year','paper','flow','overflowRatio','chapter','pageRole'];
 const objectKeys=['id','type','role','x','y','w','h','z','width','height','zIndex','rotation','locked','flow','style','textDocument','html','plainText',
-  'layoutMode','wrapMode','wrap','fit','opacity','crop','gap','radius','stack','alt','caption','groupId'];
+  'layoutMode','wrapMode','wrap','fit','opacity','crop','gap','radius','stack','alt','caption','groupId','keepRatio'];
 const pick=(source,keys)=>Object.fromEntries(keys.filter(key=>source?.[key]!==undefined).map(key=>[key,source[key]]));
 
 function cleanSavedMarkup(html){
@@ -110,7 +111,7 @@ export function readBackup(archive,images){
     return {portableAsset};
   }
   const cover=draft.cover?convert({portableAsset:draft.cover}).portableAsset:null;
-  const planning=draft.planning&&structuredClone(draft.planning);
+  const planning=draft.planning&&planningOf(draft.planning);
   for(const card of planning?.cards||[])if(card.image)card.image=convert({portableAsset:card.image}).portableAsset;
   const backup={...pick(draft,[...textKeys,...arrayKeys,'formatId','writingStats','textStyles','publication']),...portablePages(draft,convert),
     ...(planning?{planning}:{}),cover,
