@@ -754,3 +754,15 @@ button[aria-busy="true"]::after{content:' …'}
   .page:has(.studio-v2) .studio-v2{overflow:visible}
   .page:has(.studio-v2) .word-ribbon{top:56px}
 }
+
+.free-page-canvas,.document-reader-page,.book-preview-page.book-composed-page,.reader-book-page.book-composed-page{aspect-ratio:var(--sheet-ratio,.7037037)}
+.studio-sheet-preview:has(.page-composition){height:auto;aspect-ratio:auto}
+.studio-sheet-preview>.page-composition{aspect-ratio:var(--sheet-ratio,.7037037)}
+.studio-page-header,.studio-page-footer{position:absolute;inset-inline:9.5%;z-index:30000;text-align:center;font-size:1.65cqw;overflow-wrap:anywhere}
+.studio-page-header{top:2.6%}
+.studio-page-footer{bottom:3%}
+.studio-page-number[data-position=left]{text-align:left;padding-inline:9.5%}
+.studio-page-number[data-position=right]{text-align:right;padding-inline:9.5%}
+.page-composition[data-sheet-overflow]:not([data-sheet-overflow="1"]) .canvas-text-object[data-role=body] .canvas-text-content{overflow:visible}
+.studio-measurement-sheet{position:fixed;width:760px;left:-2000px;top:0;visibility:hidden;pointer-events:none}
+.studio-measurement-sheet>.page-composition{width:760px;animation:none}

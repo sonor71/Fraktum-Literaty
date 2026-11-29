@@ -1,3 +1,5 @@
+import {materializePagination,setPageText} from './editor/PageReflow.js';
+import {normalizePaper,paperSizes} from './editor/Paper.js';
 import {renderPageNotes} from './editor/PageNotes.js';
 import {mountReaderPages} from './editor/ReaderPages.js';
 import {state,update,save,xpToLevel,normalizeWork} from './state.js';
@@ -511,7 +513,7 @@ function clampCanvas(v,min,max){return Math.max(min,Math.min(max,v));}
 function applyCanvasObjectGeometry(obj){
   if(!obj)return;
   const x=Number(obj.dataset.x)||0,y=Number(obj.dataset.y)||0,w=Number(obj.dataset.w)||100,h=Number(obj.dataset.h)||100,r=Number(obj.dataset.rotation)||0;
-  obj.style.left=canvasPercent(x,PAGE_CANVAS_W);obj.style.top=canvasPercent(y,PAGE_CANVAS_H);obj.style.width=canvasPercent(w,PAGE_CANVAS_W);obj.style.height=canvasPercent(h,PAGE_CANVAS_H);obj.style.setProperty('--object-order',String(Number(obj.dataset.z)||1));obj.style.transform=`rotate(${r}deg)`;
+  obj.style.left=canvasPercent(x,PAGE_CANVAS_W);obj.style.top=`calc(${canvasPercent(y,PAGE_CANVAS_H)} / var(--sheet-overflow,1))`;obj.style.width=canvasPercent(w,PAGE_CANVAS_W);obj.style.height=obj.dataset.role==='body'?canvasPercent(h,PAGE_CANVAS_H):`calc(${canvasPercent(h,PAGE_CANVAS_H)} / var(--sheet-overflow,1))`;obj.style.setProperty('--object-order',String(Number(obj.dataset.z)||1));obj.style.transform=`rotate(${r}deg)`;
 }
 function serializeCanvasObject(obj,old={}){
   const base={...old,id:obj.dataset.objectId,type:obj.dataset.objectType||old.type||'text',x:Number(obj.dataset.x)||0,y:Number(obj.dataset.y)||0,w:Number(obj.dataset.w)||100,h:Number(obj.dataset.h)||100,z:Number(obj.dataset.z)||1,rotation:Number(obj.dataset.rotation)||0,locked:obj.dataset.locked==='1'};
@@ -569,7 +571,7 @@ function updateCanvasInspector(){
   }
 }
 function canvasPointerToUnits(canvas,clientX,clientY){
-  const r=canvas.getBoundingClientRect();return {x:(clientX-r.left)/Math.max(1,r.width)*PAGE_CANVAS_W,y:(clientY-r.top)/Math.max(1,r.height)*PAGE_CANVAS_H};
+  const r=canvas.getBoundingClientRect();return {x:(clientX-r.left)/Math.max(1,r.width)*PAGE_CANVAS_W,y:(clientY-r.top)/Math.max(1,r.height)*PAGE_CANVAS_H*(Number(canvas.dataset.sheetOverflow)||1)};
 }
 function showCanvasGuides(canvas,obj){
   const x=Number(obj.dataset.x)||0,y=Number(obj.dataset.y)||0,w=Number(obj.dataset.w)||0,h=Number(obj.dataset.h)||0;
@@ -614,8 +616,7 @@ function autoGrowCanvasText(content){
 const pendingCompositions=new Map();
 
 function assignPageText(page,object,doc){
-  Object.assign(object,textSnapshot(doc));
-  page.html=page.canvas.objects.filter(item=>item.type==='text').map(item=>item.html||'').join('');
+  setPageText(page,object,textSnapshot(doc));
 }
 
 function completeTextReflow(object,selection,index,count){
@@ -660,10 +661,12 @@ function backfillText(ctx,body,editor,initial){
   if(pagination){
     assignPageText(ctx.page,body,pagination.pages[0]);
     assignPageText(next,continuation,pagination.pages[1]);
+    ctx.page.overflowRatio=pagination.overflow[0];next.overflowRatio=pagination.overflow[1];
     next.flow={...next.flow,joinsParagraph:pagination.breaks[0]==='paragraph'};
     completeTextReflow(body,pagination.selection,ctx.idx,2);
   }else{
     assignPageText(ctx.page,body,editor.state.doc);
+    delete ctx.page.overflowRatio;
     let count=2;
     if(next.canvas.objects.length===1&&!next.label){
       pages.splice(ctx.idx+1,1);count=1;
@@ -694,23 +697,8 @@ function commitTextChange(ctx,object,editor,initial,shrinking=false){
     workImages.attach(editor.view.dom);
     return;
   }
-  const [first,...rest]=pagination.pages;
-  assignPageText(ctx.page,object,first);
-  const pages=workPages(ctx.w);
-  let flowId=ctx.page.flow?.id||crypto.randomUUID();
-  ctx.page.flow??={id:flowId,joinsParagraph:false};
-  const following=rest.map((doc,index)=>{
-    const id=crypto.randomUUID();
-    const kind=pagination.breaks[index];
-    if(kind==='explicit')flowId=crypto.randomUUID();
-    const body={...object,...textSnapshot(doc),id:`flow-${id}`};
-    return {id,type:'content',chapter:ctx.page.chapter,flow:{id:flowId,joinsParagraph:kind==='paragraph'},canvas:{
-      background:{...ctx.canvas.background,image:'',assetPath:null,storagePath:null,assetId:null},textColor:ctx.canvas.textColor,objects:[body]
-    },html:body.html};
-  });
-  // Copy paper colour, but reserve the original photo background for its page.
-  for(const page of following)delete page.canvas.background.backgroundRecoveryKey;
-  pages.splice(ctx.idx+1,0,...following);
+  const [, ...following]=materializePagination(ctx.page,object,pagination,textSnapshot);
+  workPages(ctx.w).splice(ctx.idx+1,0,...following);
   const selected=pagination.selectedPage?following[pagination.selectedPage-1].canvas.objects[0]:object;
   completeTextReflow(selected,pagination.selection,ctx.idx+pagination.selectedPage,following.length+1);
 }
@@ -1125,26 +1113,88 @@ function handleStudioPageMutation(operation,target){
   }
 }
 
+function measureStudioSheet(page,work){
+  const body=page.canvas.objects.find(object=>object.role==='body');
+  if(!body||body.locked||Math.abs(body.rotation||0)>=1)return [page];
+  const host=document.createElement('div');
+  host.className='studio-measurement-sheet';
+  host.setAttribute('aria-hidden','true');
+  host.innerHTML=pages.renderPageComposition(page,work,{editable:true,variant:'measurement'});
+  const canvas=host.firstElementChild;
+  canvas.removeAttribute('id');
+  canvas.querySelectorAll('img').forEach(image=>image.removeAttribute('src'));
+  const frame=canvas.querySelector(`[data-object-id="${CSS.escape(body.id)}"] .canvas-text-frame`);
+  document.body.appendChild(host);
+  const noop=()=>{};
+  let editor;
+  try{
+    editor=mountRichText(frame,body,{onChange:noop,onFocus:noop,onSelection:noop,save:noop,invalidPaste:noop,history:noop});
+    const object=frame.parentElement;
+    richEditors.set(object,editor);
+    attachCanvasWrapProxies(host);
+    const pagination=paginateBody(editor);
+    return pagination?materializePagination(page,body,pagination,textSnapshot):[page];
+  }finally{
+    richEditors.delete(frame.parentElement);
+    editor?.destroy();
+    host.remove();
+  }
+}
+
 function openStudioMargins(){
   const ctx=currentCanvasState();
-  const body=ctx?.canvas.objects.find(object=>object.role==='body');
-  if(!body){showFeedback('У этого листа нет основного текстового блока.');return;}
-  openModal(`<h2>Поля листа</h2><form id="studioMarginsForm"><div class="studio-margin-inputs">${[
-    ['left','Слева',body.x],['right','Справа',PAGE_CANVAS_W-body.x-body.w],
-    ['top','Сверху',body.y],['bottom','Снизу',PAGE_CANVAS_H-body.y-body.h]
-  ].map(([side,label,value])=>`<label>${label}<input name="${side}" type="number" min="12" max="240" value="${clampCanvas(Math.round(value),12,240)}" required></label>`).join('')}</div><button class="primary">Применить</button></form>`);
+  if(!ctx)return;
+  const body=ctx.canvas.objects.find(object=>object.role==='body');
+  const paper=normalizePaper(ctx.page.paper);
+  const fields=[['left','Слева',body?.x??72],['right','Справа',body?PAGE_CANVAS_W-body.x-body.w:72],
+    ['top','Сверху',body?.y??72],['bottom','Снизу',body?PAGE_CANVAS_H-body.y-body.h:72]];
+  openModal(`<h2>Параметры листа</h2><form id="studioMarginsForm" class="publishing-form">
+    <div class="studio-margin-inputs">
+      <label>Размер<select name="format">${Object.keys(paperSizes).map(format=>`<option value="${format}" ${paper.format===format?'selected':''}>${format.toUpperCase()}</option>`).join('')}<option value="custom" ${paper.format==='custom'?'selected':''}>Пользовательский</option></select></label>
+      <label>Ориентация<select name="orientation"><option value="portrait">Книжная</option><option value="landscape" ${paper.orientation==='landscape'?'selected':''}>Альбомная</option></select></label>
+      <label>Ширина, мм<input name="width" type="number" min="50" max="1500" step="any" value="${paper.width}"></label>
+      <label>Высота, мм<input name="height" type="number" min="50" max="1500" step="any" value="${paper.height}"></label>
+      ${fields.map(([side,label,value])=>`<label>${label}, ед. сетки<input name="${side}" type="number" min="0" max="300" value="${Math.round(value)}" required></label>`).join('')}
+      <label>Поля<select name="mirror"><option value="0">Слева и справа</option><option value="1">Внутри и снаружи</option></select></label>
+      <label>Номер<select name="number">${[['center','По центру'],['left','Слева'],['right','Справа'],['none','Без номера']].map(([id,label])=>`<option value="${id}" ${paper.number===id?'selected':''}>${label}</option>`).join('')}</select></label>
+      <label>Верхний колонтитул<input name="header" maxlength="180" value="${esc(paper.header)}"></label>
+      <label>Нижний колонтитул<input name="footer" maxlength="180" value="${esc(paper.footer)}"></label>
+      <label>Шрифт основного текста<select name="font"><option value="">Текущий</option>${['Georgia','Arial','Times New Roman','Verdana','Courier New'].map(font=>`<option>${font}</option>`).join('')}</select></label>
+      <label>Размер основного шрифта<input name="fontSize" type="number" min="8" max="72" placeholder="Текущий"></label>
+      <label>Межстрочный интервал<input name="lineHeight" type="number" step="0.05" min="0.8" max="4" placeholder="Текущий"></label>
+      <label>Область<select name="scope"><option value="page">Лист</option>${ctx.page.chapter?'<option value="chapter">Глава</option>':''}<option value="work">Текущая раскладка</option></select></label>
+    </div><p>Поля и шрифт применяются к основному тексту. Ручное форматирование сохраняется.</p><button class="primary">Применить</button></form>`,'wide');
 }
 
 function applyStudioMargins(form){
   const ctx=currentCanvasState();
-  const body=ctx?.canvas.objects.find(object=>object.role==='body');
-  if(!body)return;
-  const [x,right,y,bottom]=['left','right','top','bottom'].map(side=>clampCanvas(Number(form.get(side)),12,240));
+  if(!ctx)return;
+  const values=Object.fromEntries(form);
+  const paper=normalizePaper(values);
+  const active=workPages(ctx.w);
+  const chapter=values.scope==='chapter'&&chapterRange(active,ctx.idx,{includeChildren:false});
+  const from=values.scope==='work'?0:(chapter?.from??ctx.idx);
+  const to=values.scope==='work'?active.length:(chapter?.to??ctx.idx+1);
+  const replacement=[];
+  let selected=ctx.idx;
+  for(let index=from;index<to;index++){
+    const page=structuredClone(active[index]);
+    page.paper=paper;
+    delete page.overflowRatio;
+    const body=page.canvas.objects.find(object=>object.role==='body');
+    if(body&&!body.locked){
+      const [left,right]=[Number(values.left),Number(values.right)];
+      const [x,outer]=values.mirror==='1'&&index%2===1?[right,left]:[left,right];
+      const [y,bottom]=[Number(values.top),Number(values.bottom)];
+      Object.assign(body,{x,y,w:PAGE_CANVAS_W-x-outer,h:PAGE_CANVAS_H-y-bottom});
+      body.style={...body.style,...(values.font?{fontFamily:values.font}:{}),
+        ...(values.fontSize?{fontSize:Number(values.fontSize)}:{}),...(values.lineHeight?{lineHeight:Number(values.lineHeight)}:{})};
+    }
+    if(index===ctx.idx)selected=from+replacement.length;
+    replacement.push(...(ctx.w.editorMode==='document'?measureStudioSheet(page,ctx.w):[page]));
+  }
   closeModal();
-  editorRoot.begin('page margins');
-  Object.assign(body,{x,y,w:PAGE_CANVAS_W-x-right,h:PAGE_CANVAS_H-y-bottom});
-  editorRoot.commit();
-  render();
+  editorRoot.splice(from,to-from,replacement,{index:selected});
 }
 
 function openStudioSearch(){

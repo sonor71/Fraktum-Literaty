@@ -1,11 +1,12 @@
 import {Fragment} from '@tiptap/pm/model';
+import {splitBlock,mergeBlockSlices,mapBlockPosition} from './BlockPagination.js';
 
 const WRAP_SPACE=/\s/u;
 
 /**
  * Projects the currently edited body to pages using the laid-out line boxes.
  * Slices use ProseMirror positions, so characters, inline nodes and marks move
- * together. Tables/list blocks stay intact, even when taller than a sheet.
+ * together. Tables and lists split only at schema-valid boundaries.
  */
 export function paginateBody(editor){
   const {view,state:{doc,selection}}=editor;
@@ -13,15 +14,18 @@ export function paginateBody(editor){
   const scale=rect.height/view.dom.offsetHeight;
   if(!scale||view.composing)return null;
   const style=getComputedStyle(view.dom);
-  const available=rect.height-(parseFloat(style.paddingTop)+parseFloat(style.paddingBottom))*scale;
+  const overflowRatio=Number(view.dom.closest('.page-composition')?.dataset.sheetOverflow)||1;
+  const available=rect.height/overflowRatio-(parseFloat(style.paddingTop)+parseFloat(style.paddingBottom))*scale;
   if(available<=0)return null;
-  const pages=[],breaks=[];
+  const pages=[],breaks=[],overflow=[];
+  let oversized=1;
   let chunks=[],origin=rect.top+(parseFloat(style.paddingTop)-view.dom.scrollTop)*scale,previousBottom=origin;
   let selectedPage=0,selectedRange=null,localSize=0;
   function finish(kind='block'){
     const content=chunks.length?Fragment.fromArray(chunks):Fragment.from(doc.type.schema.nodes.paragraph.create());
     pages.push(doc.type.createChecked(doc.attrs,content));
     breaks.push(kind);
+    overflow.push(oversized);oversized=1;
     chunks=[];localSize=0;
   }
   function append(node,originalStart,originalEnd,inline=false){
@@ -34,7 +38,8 @@ export function paginateBody(editor){
   }
   doc.forEach((node,pos)=>{
     if(node.type.name==='pageBreak'){
-      finish('explicit');origin=previousBottom;
+      if(chunks.length)finish('explicit');
+      origin=previousBottom;
       if(selection.head>=pos&&selection.head<=pos+1){selectedPage=pages.length;selectedRange={head:1,anchor:1};}
       return;
     }
@@ -49,9 +54,38 @@ export function paginateBody(editor){
       previousBottom=bounds.bottom;
       return;
     }
+    const parts=splitBlock(node,pos,view);
+    if(parts.length>1){
+      let batch=null;
+      const commitBatch=()=>{
+        if(!batch)return;
+        if(selection.head>=batch.from&&selection.head<=batch.to){
+          selectedPage=pages.length;
+          selectedRange={head:mapBlockPosition(batch,selection.head,localSize),
+            anchor:mapBlockPosition(batch,selection.anchor,localSize)};
+        }
+        chunks.push(batch.node);localSize+=batch.node.nodeSize;
+        oversized=Math.max(oversized,Math.ceil((batch.bottom-origin+3)/available*1000)/1000);
+        batch=null;
+      };
+      for(const part of parts){
+        if(part.bottom>origin+available+1&&(batch||chunks.length)){
+          commitBatch();
+          finish('block');
+          origin=part.top;
+        }
+        const merged=batch&&mergeBlockSlices(batch,part);
+        if(batch&&!merged)commitBatch();
+        batch=merged||part;
+      }
+      commitBatch();
+      previousBottom=bounds.bottom;
+      return;
+    }
     if(!node.isTextblock||node.content.size<2||node.type.name==='heading'){
       if(chunks.length){finish();origin=bounds.top;}
       append(node,pos,pos+node.nodeSize);
+      if(bounds.bottom>origin+available+1)oversized=Math.max(oversized,Math.ceil((bounds.bottom-origin+3)/available*1000)/1000);
       previousBottom=bounds.bottom;
       return;
     }
@@ -85,6 +119,6 @@ export function paginateBody(editor){
     previousBottom=bounds.bottom;
   });
   finish();
-  if(pages.length<2)return null;
-  return {pages,breaks:breaks.slice(0,-1),selectedPage,selection:selectedRange||{anchor:1,head:1}};
+  if(pages.length<2&&overflow[0]===1)return null;
+  return {pages,overflow,breaks:breaks.slice(0,-1),selectedPage,selection:selectedRange||{anchor:1,head:1}};
 }

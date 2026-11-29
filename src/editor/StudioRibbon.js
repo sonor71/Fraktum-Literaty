@@ -32,7 +32,7 @@ export function studioRibbon({tab='home',documentMode=false,zoom=100}={}){
       ${select('lineHeight','Межстрочный интервал',['1','1.2','1.4','1.55','1.6','1.8','2','2.5'],'1.55')}
       ${select('marginBottom','Интервал после абзаца',[['0','0 em'],['0.42','0,42 em'],['0.75','0,75 em'],['1','1 em'],['1.5','1,5 em']],'0.42')}
       ${command('outdent','Уменьшить отступ')}${command('indent','Увеличить отступ')}
-      ${documentMode?action('studio-margins','Поля листа'):''}${action('studio-toggle-grid','Сетка')}`],
+      ${action('studio-margins','Параметры листа')}${action('studio-toggle-grid','Сетка')}`],
     ['images','Изображения',`${action('studio-open-upload','Загрузить')}${action('studio-focus-media','Медиатека и свойства')}
       ${action('canvas-full-page','Во весь лист')}${action('canvas-photo-layer','За текстом','data-layer="behind"')}
       ${action('canvas-photo-layer','Поверх текста','data-layer="above"')}${action('canvas-photo-layer','Обтекание','data-layer="wrap"')}`],

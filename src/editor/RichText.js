@@ -101,6 +101,13 @@ const Footnote=Node.create({
 const InlineIllustration=Node.create({
   name:'inlineIllustration',group:'inline',inline:true,atom:true,draggable:true,
   addAttributes(){return {media:{default:null,rendered:false}};},
+  parseHTML(){
+    return [{tag:'img[data-studio-owned-image]',getAttrs:element=>{
+      const path=element.dataset.studioOwnedImage;
+      if(!/^[\w-]+(?:\/[\w.-]+)+$/.test(path))return false;
+      return {media:normalizeMediaObject({assetPath:path,layoutMode:'inline',alt:element.getAttribute('alt')})};
+    }}];
+  },
   renderHTML({node}){
     const media=node.attrs.media||{};
     const path=workAssetPath(media.url||'');
@@ -118,15 +125,23 @@ export function insertInlineIllustration(editor,asset){
 }
 
 const extensions=()=>[
-  StarterKit.configure({link:{openOnClick:false,defaultProtocol:'https',protocols:['http','https'],isAllowedUri:url=>/^(?:https?:\/\/|\/(?!\/))/i.test(url)},undoRedo:false}),
+  StarterKit.configure({link:{openOnClick:false,defaultProtocol:'https',protocols:['http','https'],isAllowedUri:url=>/^(?:https?:\/\/|\/(?!\/))/i.test(url)},undoRedo:false,trailingNode:false}),
   TableKit,TextAppearance,ParagraphAppearance,PageBreak,Footnote,InlineIllustration,CanvasExclusions
 ];
 const schema=getSchema(extensions());
 
-function legacyDocument(html){
+function legacyDocument(html,assets){
   const template=document.createElement('template');
   template.innerHTML=sanitizeHtml(html,{studio:true});
   for(const element of template.content.querySelectorAll('img,figure'))element.remove();
+  if(assets)for(const placeholder of template.content.querySelectorAll('[data-studio-import-image]')){
+    const asset=assets.get(placeholder.dataset.studioImportImage);
+    if(!asset){placeholder.remove();continue;}
+    const image=document.createElement('img');
+    image.dataset.studioOwnedImage=asset.storagePath;
+    image.alt=placeholder.getAttribute('title')||asset.name||'';
+    placeholder.replaceWith(image);
+  }
   for(const div of template.content.querySelectorAll('div:not([data-studio-break])')){
     if([...div.children].some(child=>/^(P|DIV|H[1-6]|UL|OL|TABLE|BLOCKQUOTE)$/.test(child.tagName)))continue;
     const paragraph=document.createElement('p');
@@ -139,6 +154,8 @@ function legacyDocument(html){
   }
   return DOMParser.fromSchema(schema).parse(template.content);
 }
+
+export function readImportedDocument(html,assets){return legacyDocument(html,assets);}
 
 export function readTextDocument(object){
   if(object?.textDocument?.version===1){
@@ -179,6 +196,7 @@ export function textSnapshot(doc){
 }
 
 export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,invalidPaste,initialSelection,history}){
+  let mounted=false;
   const editor=new Editor({
     element:frame,injectCSS:false,extensions:extensions(),content:readTextDocument(object).toJSON(),
     editable:!object.locked,
@@ -213,19 +231,20 @@ export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,in
       }
     },
     onBeforeTransaction:({editor:current,transaction})=>{if(transaction.docChanged)transaction.setMeta('studioSelectionBefore',current.state.selection.toJSON());},
-    onUpdate:({editor:current,transaction})=>onChange(current,transaction),
+    onUpdate:({editor:current,transaction})=>{if(mounted)onChange(current,transaction);},
     onFocus:({editor:current})=>onFocus(current),
     onSelectionUpdate:({editor:current})=>onSelection(current)
   });
   editor.view.dom.style.cssText=frame.dataset.textStyle;
   if(initialSelection)focusText(editor,initialSelection);
+  mounted=true;
   return editor;
 }
 
 export function focusText(editor,{anchor,head=anchor}){
   const {doc,tr}=editor.state;
   const clamp=pos=>Math.max(0,Math.min(doc.content.size,pos));
-  editor.view.dispatch(tr.setSelection(TextSelection.between(doc.resolve(clamp(anchor)),doc.resolve(clamp(head)))));
+  editor.view.dispatch(tr.setSelection(TextSelection.between(doc.resolve(clamp(anchor)),doc.resolve(clamp(head)))).setMeta('preventUpdate',true));
   editor.view.focus();
 }
 

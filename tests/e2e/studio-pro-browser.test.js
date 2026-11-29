@@ -323,3 +323,50 @@ test('deleting text pulls a linked continuation onto the current page and can be
   assert.deepEqual(undone.map(page=>[page.id,page.canvas.objects[0].textDocument]),original.map(page=>[page.id,page.canvas.objects[0].textDocument]));
   assert.deepEqual(errors,[]);
 });
+
+test('long tables and nested numbered lists paginate without losing content',async t=>{
+  const {page,errors}=await harness.scenario(t);
+  await newDocument(page);
+  const table=`<table><tbody>${Array.from({length:75},(_,i)=>`<tr><td>Ячейка ${i+1}а</td><td><strong>Ячейка ${i+1}б</strong></td></tr>`).join('')}</tbody></table>`;
+  const list=`<ol start="9"><li><p>Внешний пункт</p><ol start="12">${Array.from({length:60},(_,i)=>`<li><p>Вложенный пункт ${i+1}</p></li>`).join('')}</ol></li><li><p>Второй внешний пункт</p></li></ol>`;
+  await paste(page,table+list);
+  await page.waitForFunction(()=>document.querySelectorAll('.page-list-item').length>=4);
+  const model=await stateOf(page);
+  const text=model.work.documentPages.map(sheet=>sheet.canvas.objects[0].plainText).join('\n');
+  assert.equal(text.match(/Ячейка /g).length,150);
+  assert.equal(text.match(/Вложенный пункт /g).length,60);
+  assert.ok(model.work.documentPages.filter(sheet=>sheet.html.includes('<table')).length>1);
+  assert.ok(model.work.documentPages.some(sheet=>/<ol start="[2-9]\d"/.test(sheet.html)));
+  assert.match(text,/Второй внешний пункт/);
+  await edit(page).press('Control+z');
+  assert.equal((await stateOf(page)).work.documentPages.length,1);
+  await edit(page).press('Control+Shift+z');
+  assert.equal((await stateOf(page)).work.documentPages.length,model.work.documentPages.length);
+  assert.deepEqual(errors,[]);
+});
+
+test('changing paper measures text and retains free illustration coordinates and undo',async t=>{
+  const {page,errors}=await harness.scenario(t);
+  await newDocument(page);
+  const text='Книжный абзац. '.repeat(55);
+  await edit(page).fill(text);
+  await page.locator('#mediaUpload').setInputFiles('public/icons/icon-192.png');
+  await page.locator('#freePageCanvas .canvas-image-object').waitFor();
+  const geometry=await page.locator('#freePageCanvas .canvas-image-object').getAttribute('data-x');
+  await ribbon(page,'Макет').click();
+  await action(page,'studio-margins').click();
+  await page.locator('#studioMarginsForm [name="format"]').selectOption('a5');
+  await page.locator('#studioMarginsForm [name="orientation"]').selectOption('landscape');
+  await page.locator('#studioMarginsForm [name="fontSize"]').fill('34');
+  await page.locator('#studioMarginsForm [name="header"]').fill('Черновой экземпляр');
+  await page.locator('#studioMarginsForm button[type=submit],#studioMarginsForm button.primary').first().click();
+  await page.waitForSelector('.studio-page-header');
+  const result=await stateOf(page);
+  assert.equal(result.work.documentPages[0].paper.width,210);
+  assert.ok(result.work.documentPages.length>1);
+  assert.equal(await page.locator('#freePageCanvas .canvas-image-object').getAttribute('data-x'),geometry);
+  assert.equal(result.work.documentPages.map(sheet=>sheet.canvas.objects.find(object=>object.role==='body').plainText).join(' ').replace(/\s+/g,' ').trim(),text.trim());
+  await page.locator('[data-cmd="undo"]').click();
+  assert.equal((await stateOf(page)).work.documentPages[0].paper,undefined);
+  assert.deepEqual(errors,[]);
+});

@@ -1,3 +1,4 @@
+import {sheetCSS,sheetMetrics} from './editor/Paper.js';
 import {studioRibbon} from './editor/StudioRibbon.js';
 import {pageLabel} from './editor/StudioStructure.js';
 import {chatDrawer,chatDock,messagesContent} from './chat/ChatView.js';
@@ -238,12 +239,12 @@ export function readerPage(){
     const right=start===0||window.matchMedia('(max-width:820px)').matches?null:pages[start+1]||null;
     const renderReadPage=(pg,side)=>{
       if(!pg)return `<div class="reader-book-page reader-book-blank ${side}"></div>`;
-      return `<article class="reader-book-page reader-book-content ${side} book-composed-page">${renderPageComposition(pg,w,{variant:'reader',number:pages.indexOf(pg)+1})}</article>`;
+      return `<article class="reader-book-page reader-book-content ${side} book-composed-page" style="${sheetCSS(pg)}">${renderPageComposition(pg,w,{variant:'reader',number:pages.indexOf(pg)+1})}</article>`;
     };
     return shell(`<div class="reader-book-layout"><aside class="reader-side">${cover(w,'reader-cover')}<h2>${esc(w.title)}</h2><p>${esc(w.author)}</p><div>${w.genres.map(pill).join('')}</div><hr><div class="reader-progress-box"><b>${completed?'Прочитано':'Страница книги'}</b>${progress(completed?100:pct)}<small>${completed?100:pct}%</small></div><button data-action="work-details" data-id="${w.id}">О произведении</button></aside><section class="real-book-reader"><div class="reader-toolbar book-reader-toolbar"><button data-action="reader-book-prev" ${start<=0?'disabled':''}>←</button><span>${start+1}${right?`–${Math.min(pages.length,start+2)}`:''} / ${pages.length}</span><button data-action="reader-book-next" ${start>=pages.length-1?'disabled':''}>→</button><button data-action="open-review" data-id="${w.id}" data-mode="full" class="accent">${completed?'Изменить рецензию':'Завершить и оценить'}</button></div><div class="reader-book-scene" data-reader-book><div class="reader-book-spread ${start===0?'single-cover':''}">${renderReadPage(left,'left')}${right?renderReadPage(right,'right'):''}<div class="reader-book-gutter"></div></div><button class="book-hotzone book-hotzone-left" data-action="reader-book-prev" aria-label="Предыдущие страницы"></button><button class="book-hotzone book-hotzone-right" data-action="reader-book-next" aria-label="Следующие страницы"></button></div><div class="reader-book-hint">Листайте стрелками, кликом по краю книги или свайпом.</div></section></div>`);
   }
   return shell(`<div class="reader-layout"><aside class="reader-side">${cover(w,'reader-cover')}<h2>${esc(w.title)}</h2><p>${esc(w.author)}</p><div>${w.genres.map(pill).join('')}</div><hr><div class="reader-progress-box"><b>${completed?'Прочитано':'Прогресс чтения'}</b>${progress(completed?100:pct)}<small>${completed?100:pct}%</small></div><p class="muted">Полный режим чтения. Прогресс сохраняется автоматически, пока вы прокручиваете текст.</p><button data-action="work-details" data-id="${w.id}">О произведении</button><button data-action="toggle-later" data-id="${w.id}">${isIn('later',w.id)?'✓ В «читать позже»':'＋ Читать позже'}</button></aside>
-    <section class="reader-sheet"><div class="reader-toolbar"><button data-action="font-down">A−</button><button data-action="font-up">A+</button><button data-action="toggle-reader-theme">Фон</button><button data-action="save-selection" class="accent">Отметить выделение</button></div><article id="readerText" class="reader-text scroll-reader" data-work="${w.id}"><h1>${esc(w.title)}</h1>${(w.documentPages||[]).length?(w.documentPages||[]).map((page,index)=>`<section class="document-reader-page" data-reader-page="${index}" aria-label="Лист ${index+1}"></section>`).join(''):w.content.split(/\n\n/).map(p=>`<p>${esc(p)}</p>`).join('')}</article><div class="reader-finish"><span>${anns.length} пометок · прогресс <b id="readerProgressValue">${pct}%</b></span><button class="primary" data-action="open-review" data-id="${w.id}" data-mode="full">${completed?'Изменить рецензию':'Завершить чтение и оценить'}</button></div></section>
+    <section class="reader-sheet"><div class="reader-toolbar"><button data-action="font-down">A−</button><button data-action="font-up">A+</button><button data-action="toggle-reader-theme">Фон</button><button data-action="save-selection" class="accent">Отметить выделение</button></div><article id="readerText" class="reader-text scroll-reader" data-work="${w.id}"><h1>${esc(w.title)}</h1>${(w.documentPages||[]).length?(w.documentPages||[]).map((page,index)=>`<section class="document-reader-page" data-reader-page="${index}" style="${sheetCSS(page)}" aria-label="Лист ${index+1}"></section>`).join(''):w.content.split(/\n\n/).map(p=>`<p>${esc(p)}</p>`).join('')}</article><div class="reader-finish"><span>${anns.length} пометок · прогресс <b id="readerProgressValue">${pct}%</b></span><button class="primary" data-action="open-review" data-id="${w.id}" data-mode="full">${completed?'Изменить рецензию':'Завершить чтение и оценить'}</button></div></section>
     <aside class="reader-notes"><h3>Ваши пометки</h3>${anns.length?anns.map((a,i)=>`<div class="annotation"><b>${esc(a.label)}</b><q>${esc(a.quote)}</q>${a.comment?`<p>${esc(a.comment)}</p>`:''}<button data-action="delete-annotation" data-work="${w.id}" data-scope="full" data-index="${i}">Удалить</button></div>`).join(''):empty('Пока пусто','Выделите фразу в тексте и нажмите «Отметить выделение».')}</aside></div>`);
 }
 
@@ -280,7 +281,7 @@ function pageCanvas(page,w){
   return {background:{color:page?.type==='cover'?'#101d2d':'#f7f1e5',image:page?.image||'',fit:'cover',position:'center'},textColor:page?.type==='cover'?'#ffffff':'#191715',objects:[]};
 }
 function objectGeometryStyle(o){
-  return `left:${pct(o.x,PAGE_CANVAS_W)};top:${pct(o.y,PAGE_CANVAS_H)};width:${pct(o.w,PAGE_CANVAS_W)};height:${pct(o.h,PAGE_CANVAS_H)};--object-order:${Number(o.z)||1};transform:rotate(${Number(o.rotation)||0}deg)`;
+  return `left:${pct(o.x,PAGE_CANVAS_W)};top:calc(${pct(o.y,PAGE_CANVAS_H)} / var(--sheet-overflow,1));width:${pct(o.w,PAGE_CANVAS_W)};height:${o.role==='body'?pct(o.h,PAGE_CANVAS_H):`calc(${pct(o.h,PAGE_CANVAS_H)} / var(--sheet-overflow,1))`};--object-order:${Number(o.z)||1};transform:rotate(${Number(o.rotation)||0}deg)`;
 }
 function renderCanvasObject(o,page,{editable=false}={}){
   if(o.type==='image')o=normalizeMediaObject(o,o.pageId);
@@ -299,8 +300,8 @@ function renderCanvasObject(o,page,{editable=false}={}){
   return `<div class="canvas-object canvas-text-object ${o.locked?'is-locked':''}" ${common} data-flow="${o.flow===false?'0':'1'}" data-role="${esc(o.role||'')}" data-font-family="${esc(st.fontFamily||'Georgia')}" data-font-size="${Number(st.fontSize)||18}" data-line-height="${Number(st.lineHeight)||1.55}" data-base-color="${esc(st.color||'')}" data-align="${esc(st.align||'left')}" data-bg="${esc(st.background||'transparent')}" data-padding="${Number(st.padding)||6}">${content}</div>`;
 }
 export function renderPageComposition(page,w,{editable=false,variant='preview',number=null}={}){
-  const c=pageCanvas(page,w); const bg=c.background||{};
-  return `<div class="page-composition ${editable?'free-page-canvas':''} composition-${variant}" ${editable?'id="freePageCanvas"':''} data-page-id="${esc(page?.id||'')}" data-page-type="${esc(page?.type||'content')}" data-bg-color="${esc(bg.color||'#f7f1e5')}" data-bg-image="${esc(bg.image||'')}" data-bg-fit="${esc(bg.fit||'cover')}" data-text-color="${esc(c.textColor||'#191715')}" style="background-color:${esc(bg.color||'#f7f1e5')};color:${esc(c.textColor||'#191715')}">${bg.image?`<img class="page-background-image" ${workImageAttributes(bg.image)} alt="" draggable="false" style="object-fit:${esc(bg.fit||'cover')}">`:''}<div class="canvas-center-guide guide-v"></div><div class="canvas-center-guide guide-h"></div>${[...(c.objects||[])].sort((a,b)=>(a.z||0)-(b.z||0)).map(o=>renderCanvasObject(o,c,{editable})).join('')}${number&&page.type!=='cover'?`<span class="studio-page-number" aria-hidden="true">${number}</span>`:''}</div>`;
+  const c=pageCanvas(page,w); const bg=c.background||{};const {paper,overflow}=sheetMetrics(page);
+  return `<div class="page-composition ${editable?'free-page-canvas':''} composition-${variant}" ${editable?'id="freePageCanvas"':''} data-page-id="${esc(page?.id||'')}" data-page-type="${esc(page?.type||'content')}" data-bg-color="${esc(bg.color||'#f7f1e5')}" data-bg-image="${esc(bg.image||'')}" data-bg-fit="${esc(bg.fit||'cover')}" data-text-color="${esc(c.textColor||'#191715')}" style="${sheetCSS(page)};background-color:${esc(bg.color||'#f7f1e5')};color:${esc(c.textColor||'#191715')}" data-sheet-overflow="${overflow}">${bg.image?`<img class="page-background-image" ${workImageAttributes(bg.image)} alt="" draggable="false" style="object-fit:${esc(bg.fit||'cover')}">`:''}<div class="canvas-center-guide guide-v"></div><div class="canvas-center-guide guide-h"></div>${[...(c.objects||[])].sort((a,b)=>(a.z||0)-(b.z||0)).map(o=>renderCanvasObject(o,c,{editable})).join('')}${paper?.header?`<header class="studio-page-header">${esc(paper.header)}</header>`:''}${paper?.footer?`<footer class="studio-page-footer">${esc(paper.footer)}</footer>`:''}${number&&page.type!=='cover'&&paper?.number!=='none'?`<span class="studio-page-number" data-position="${paper?.number||'center'}" aria-hidden="true">${number}</span>`:''}</div>`;
 }
 function projectOutline(w){
   const pages=workPages(w);
@@ -320,7 +321,7 @@ function projectOutline(w){
 
 function renderBookPreviewPage(p,w,side='left'){
   if(!p)return `<div class="book-preview-page book-preview-blank ${side}"></div>`;
-  return `<article class="book-preview-page book-preview-content ${side} book-composed-page">${renderPageComposition(p,w,{variant:'preview',number:(w.bookPages||[]).indexOf(p)+1})}</article>`;
+  return `<article class="book-preview-page book-preview-content ${side} book-composed-page" style="${sheetCSS(p)}">${renderPageComposition(p,w,{variant:'preview',number:(w.bookPages||[]).indexOf(p)+1})}</article>`;
 }
 
 function bookSpread(w){
@@ -342,7 +343,7 @@ function mediaPanel(w){
   const media=[...BUILTIN_MEDIA,...(w.mediaLibrary||[]).map(asset=>({...asset,src:normalizeMediaObject(asset).url}))];
   {
     const pages=workPages(w),page=pages[Math.max(0,Math.min(pages.length-1,state.ui.bookPageIndex||0))];
-    const c=pageCanvas(page,w); const bg=c.background||{};
+    const c=pageCanvas(page,w); const bg=c.background||{};const {paper,overflow}=sheetMetrics(page);
     return `<aside class="studio-media canvas-inspector" id="studioMediaPanel">
       <div class="row spread"><h3>Свойства</h3><button type="button" class="studio-hide-media" data-action="studio-hide-media">Свернуть</button><label class="upload-mini"  title="Загрузить изображение">+<input id="mediaUpload" type="file" accept="image/*" multiple></label></div>
       <div class="canvas-insert-actions"><button type="button" class="primary" data-action="canvas-add-text">＋ Текст</button><button type="button" data-action="canvas-add-note">＋ Заметка</button></div>
