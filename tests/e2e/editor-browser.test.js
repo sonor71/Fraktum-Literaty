@@ -20,7 +20,7 @@ async function newProject(page,type='work',mode='document'){
 async function imageModel(page){
   return page.evaluate(async()=>{
     const {state}=await import('/src/state.js');
-    const work=state.works.find(work=>work.id===document.querySelector('#workEditor').dataset.id);
+    const work=state.studioWorks.find(work=>work.id===document.querySelector('#workEditor').dataset.id);
     const pages=work.editorMode==='book'?work.bookPages:work.documentPages;
     return pages[state.ui.bookPageIndex||0].canvas.objects.find(object=>object.type==='image');
   });
@@ -36,7 +36,8 @@ for(const {type,mode,width} of [{type:'work',mode:'document',width:1366},{type:'
     await image.waitFor();
     const initial=await imageModel(page);
     assert.ok(initial.assetPath.startsWith('11111111-1111-4111-8111-111111111111/'));
-    assert.match(initial.url,/^https:\/\/e2e\.supabase\.co\/storage\/v1\/object\/public\/lit-work-assets\//);
+    assert.match(initial.url,/^\/__lit_work_asset__\//);
+    await page.waitForFunction(()=>document.querySelector('#freePageCanvas .canvas-image-object img')?.naturalWidth>0);
     assert.ok(initial.pageId);assert.equal(initial.width,280);
     assert.equal(fixture.objects.size,1);
     await image.click();
@@ -62,16 +63,18 @@ for(const {type,mode,width} of [{type:'work',mode:'document',width:1366},{type:'
     const resized=await imageModel(page);assert.notEqual(resized.width,initial.width);
     assert.ok(resized.x>=0&&resized.y>=0&&resized.x+resized.width<=760&&resized.y+resized.height<=1080);
     await page.locator('#canvasImageCaption').fill('Сохранённая подпись');await page.locator('#canvasImageCaption').press('Tab');
-    await page.waitForFunction(()=>document.querySelector('.word-status span:last-child')?.textContent==='Сохранено в облаке');
+    await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
     const saved=await imageModel(page);
-    const record=type==='fragment'?fixture.tables.lit_fragments[0]:fixture.tables.lit_work_versions[0];
-    assert.ok(record);assert.equal(JSON.stringify(record.content).includes('data:image'),false);
-    const contentPages=mode==='book'?record.content.bookPages:record.content.documentPages;
+    const record=fixture.tables.lit_studio_drafts[0];
+    assert.ok(record);assert.equal(JSON.stringify(record.snapshot).includes('data:image'),false);
+    const contentPages=mode==='book'?record.snapshot.bookPages:record.snapshot.documentPages;
     assert.equal(contentPages.flatMap(page=>page.canvas.objects).find(object=>object.type==='image').assetPath,saved.assetPath);
-    assert.equal(type==='fragment'?fixture.tables.lit_fragments.length:fixture.tables.lit_works.length,1);
+    assert.equal(fixture.tables.lit_studio_drafts.length,1);
+    assert.equal(fixture.tables.lit_works.length+fixture.tables.lit_fragments.length,0);
     await page.reload();
     await page.locator('.menu-toggle').click();
     await page.locator('[data-action="navigate"][data-page="create"]').first().click();
+    if(mode==='book')await page.locator('[data-action="book-page-select"][data-index="2"]').click();
     await page.waitForSelector('#freePageCanvas > .canvas-image-object');
     const restored=await imageModel(page);
     assert.equal(restored.assetPath,saved.assetPath);assert.equal(restored.width,saved.width);assert.equal(restored.y,saved.y);assert.equal(restored.caption,'Сохранённая подпись');
@@ -115,11 +118,11 @@ test('browser: legacy HTML figure keeps its original snapshot until image recove
   assert.equal(await page.evaluate(()=>localStorage.getItem('d20-platform-v4')),snapshot);
   const image=await imageModel(page);assert.equal(image.caption,'Старая подпись');assert.equal(image.layoutMode,'flow');assert.equal(image.wrapMode,'left');
   await page.locator('.canvas-text-content').fill('Правки до восстановления');
-  await page.waitForFunction(()=>document.querySelector('.word-status span:last-child')?.textContent.includes('Сохранение приостановлено'));
+  await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent.includes('на этом устройстве'));
   assert.equal(await page.evaluate(()=>localStorage.getItem('d20-platform-v4')),snapshot);
   await page.locator('[data-action="restore-legacy-media"]').click();
   await page.waitForSelector('.legacy-media-warning',{state:'detached'});
-  await page.waitForFunction(()=>document.querySelector('.word-status span:last-child')?.textContent==='Сохранено в облаке');
+  await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
   const restored=await imageModel(page);
   assert.ok(restored.assetPath);assert.equal(restored.caption,'Старая подпись');assert.equal(restored.legacyMediaKey,undefined);
   assert.equal((await page.evaluate(()=>localStorage.getItem('d20-platform-v4'))).includes('data:image'),false);
@@ -145,8 +148,8 @@ test('browser: clipboard file uploads to Storage; pasted HTML cannot persist inl
   });
   assert.equal(await page.locator('.canvas-text-content img').count(),0);
   assert.match(await page.locator('#operationFeedback').textContent(),/Изображения вставляйте файлом/);
-  await page.waitForFunction(()=>document.querySelector('.word-status span:last-child')?.textContent==='Сохранено в облаке');
-  assert.equal(JSON.stringify(fixture.tables.lit_work_versions[0].content).includes('data:image'),false);
+  await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
+  assert.equal(JSON.stringify(fixture.tables.lit_studio_drafts[0].snapshot).includes('data:image'),false);
   assert.deepEqual(errors,[]);assert.deepEqual(fixture.failures,[]);
 });
 
@@ -164,10 +167,84 @@ test('browser: title, summary and taxonomy survive immediate menu rendering and 
   assert.equal(await page.locator('#workEditor [name="title"]').inputValue(),'Название после правки');
   assert.equal(await page.locator('#workEditor [name="summary"]').inputValue(),'Описание, которое нельзя потерять при открытии меню.');
   assert.equal(await page.locator('#workEditor input[name="genres"][value="Фэнтези"]').isChecked(),true);
-  for(let attempt=0;attempt<100&&!fixture.tables.lit_work_versions.length;attempt++)await new Promise(resolve=>setTimeout(resolve,50));
-  assert.ok(fixture.tables.lit_work_versions.length);
-  assert.equal(fixture.tables.lit_works[0].title,'Название после правки');
-  assert.equal(fixture.tables.lit_works[0].summary,'Описание, которое нельзя потерять при открытии меню.');
-  assert.deepEqual(fixture.tables.lit_works[0].genres,['Фэнтези']);
+  for(let attempt=0;attempt<100&&!fixture.tables.lit_studio_drafts.length;attempt++)await new Promise(resolve=>setTimeout(resolve,50));
+  assert.ok(fixture.tables.lit_studio_drafts.length);
+  assert.equal(fixture.tables.lit_studio_drafts[0].snapshot.title,'Название после правки');
+  assert.equal(fixture.tables.lit_studio_drafts[0].snapshot.summary,'Описание, которое нельзя потерять при открытии меню.');
+  assert.deepEqual(fixture.tables.lit_studio_drafts[0].snapshot.genres,['Фэнтези']);
   assert.deepEqual(errors,[]);assert.deepEqual(fixture.failures,[]);
+});
+
+test('mobile: an unacknowledged edit survives immediate reload and saves on retry',async t=>{
+  const {page,context,fixture}=await harness.scenario(t,{viewport:{width:390,height:844}});
+  const endpoint='**/rest/v1/rpc/lit_save_studio_draft';
+  const offline=route=>route.fulfill({status:503,json:{message:'Unavailable'},headers:{'access-control-allow-origin':'*'}});
+  await context.route(endpoint,offline);
+  await newProject(page);
+  await page.locator('.canvas-text-content').fill('Последняя правка перед закрытием страницы');
+  await page.reload();
+  await page.locator('.menu-toggle').click();
+  await page.locator('[data-action="navigate"][data-page="create"]').click();
+  assert.match(await page.locator('.canvas-text-content').textContent(),/Последняя правка перед закрытием/);
+  assert.equal(fixture.tables.lit_studio_drafts.length,0);
+  await context.unroute(endpoint,offline);
+  await page.locator('[data-action="save-work"]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
+  assert.match(fixture.tables.lit_studio_drafts[0].snapshot.content,/Последняя правка перед закрытием/);
+  assert.equal(fixture.tables.lit_works.length,0);
+});
+
+test('desktop: explicit publication is immutable and a stale tab saves its work as a separate copy',async t=>{
+  const {page,fixture}=await harness.scenario(t);
+  await newProject(page);
+  const editor=page.locator('.canvas-text-content');
+  await editor.fill('Текст для публичной версии. '.repeat(6).trim());
+  await page.locator('.project-meta > summary').click();
+  await page.locator('[name="title"]').fill('Первая публикация');
+  await page.locator('[name="summary"]').fill('Описание опубликованной версии');
+  await page.locator('[data-taxonomy-label="фэнтези"] span').click();
+  await page.locator('[name="contentRating"]').selectOption('mature');
+  await page.locator('[data-action="save-work"]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
+  const stale=await harness.scenario(t,{fixture,path:'/#/create'});
+  await stale.page.locator('.canvas-text-content').waitFor();
+
+  await page.locator('[data-action="open-publish-checklist"]').click();
+  await page.locator('[data-action="confirm-publish-work"]').click();
+  await page.getByText('Произведение опубликовано в разделе «Читать»',{exact:true}).waitFor();
+  assert.equal(fixture.tables.lit_work_versions.length,1);
+  const published=structuredClone(fixture.tables.lit_work_versions[0]);
+  assert.match(published.plain_text,/Текст для публичной версии/);
+  assert.equal(fixture.tables.lit_works[0].content_rating,'mature');
+
+  await editor.fill('Секретная правка автора');
+  await page.locator('[data-action="save-work"]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
+  const staleEditor=stale.page.locator('.canvas-text-content');
+  await staleEditor.fill('Правка из устаревшей вкладки');
+  await stale.page.locator('[data-action="save-work"]').click();
+  await stale.page.locator('[data-action="recover-draft-copy"]').waitFor();
+  await stale.page.locator('[data-action="recover-draft-copy"]').click();
+  await stale.page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
+  assert.deepEqual(fixture.tables.lit_work_versions,[published]);
+  assert.equal(fixture.tables.lit_studio_drafts.length,2);
+  assert.deepEqual(fixture.tables.lit_studio_drafts.map(item=>item.snapshot.content).sort(),
+    ['Правка из устаревшей вкладки','Секретная правка автора']);
+});
+
+test('desktop: open and close evaluation only exposes the selected excerpt',async t=>{
+  const {page,fixture}=await harness.scenario(t);
+  await newProject(page);
+  await page.locator('.canvas-text-content').fill('Полная неопубликованная рукопись');
+  await page.locator('[data-action="publish-evaluation"]').click();
+  await page.locator('#evaluationPublishForm [name="excerpt"]').fill('Разрешённый отрывок для читателей');
+  await page.locator('#evaluationPublishForm button').click();
+  await page.locator('[data-action="close-evaluation"]').waitFor();
+  assert.equal(fixture.tables.lit_work_versions.at(-1).plain_text,'Разрешённый отрывок для читателей');
+  assert.deepEqual(fixture.tables.lit_work_versions.at(-1).content,{});
+  assert.equal(fixture.tables.lit_works[0].status,'draft');
+  await page.locator('[data-action="close-evaluation"]').click();
+  await page.locator('[data-action="close-evaluation"]').waitFor({state:'detached'});
+  assert.equal(fixture.tables.lit_work_versions.some(row=>row.evaluation_open),false);
+  assert.match(fixture.tables.lit_studio_drafts[0].snapshot.content,/Полная неопубликованная рукопись/);
 });

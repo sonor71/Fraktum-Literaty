@@ -4,3 +4,6 @@
 !.env.example
 node_modules/
 test-results/
+
+dist/
+supabase/.temp/

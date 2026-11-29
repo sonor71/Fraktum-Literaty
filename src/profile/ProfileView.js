@@ -2,7 +2,7 @@ import {state,xpToLevel,reviewerRank} from '../state.js';
 import {esc,cover,empty} from '../ui.js';
 
 const me=()=>state.user;
-const ownWorks=()=>state.works.filter(work=>work.authorId===me()?.id);
+const ownWorks=()=>state.studioWorks.filter(work=>work.authorId===me()?.id);
 const tabButton=(id,label)=>`<button data-action="profile-tab" data-tab="${id}" class="${state.ui.profileTab===id?'active':''}">${label}</button>`;
 const chips=items=>items?.length?`<div class="profile-chips">${items.map(item=>`<span>${esc(item)}</span>`).join('')}</div>`:'<p class="muted">Пока не указано</p>';
 

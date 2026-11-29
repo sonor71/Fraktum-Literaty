@@ -6,5 +6,5 @@ test('every static UI action has a dispatcher branch',()=>{
  assert.deepEqual([...actions].filter(action=>!handled.has(action)),[]);
 });
 test('known runtime actions have concrete functions',()=>{
- for(const name of ['saveNotes','joinCommunity','communityDialog','submitCommunity','generateSummary'])assert.match(app,new RegExp(`function\\s+${name}\\s*\\(`));
+ for(const name of ['saveNotes','saveWork','closeEvaluation','resolveDraftConflict','generateSummary'])assert.match(app,new RegExp(`function\\s+${name}\\s*\\(`));
 });

@@ -1,0 +1,94 @@
+import {serializeWorkContent} from './MediaModel.js';
+import {assertPersistableDocument} from './Serialization.js';
+
+const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function draftIdentity(work){
+  const id=work.draftId||work.cloudId||work.fragmentCloudId||work.id;
+  return UUID.test(id)?id:crypto.randomUUID();
+}
+
+export function studioSnapshot(work){
+  const {draftId,draftRevision,draftMutation,recovery,saveStatus,saveConflict,inFlightMutation,cloud,cloudId,cloudVersionId,fragmentCloudId,...snapshot}=work;
+  assertPersistableDocument(snapshot);
+  return structuredClone(snapshot);
+}
+
+export function studioCommitPayload(snapshot,action,kind){
+  if(action==='draft'||action==='close')return {};
+  const {title,summary,genres,topics,contentRating,formatId,genreIds,audienceIds,tagIds,editorMode}=snapshot;
+  const meta={title:title||'Без названия',kind};
+  if(action==='evaluation')return {
+    ...meta,excerpt:snapshot.evaluationText,
+    evaluationMeta:{kind,genres:genres||[],targetType:snapshot.targetType,evaluationTarget:snapshot.evaluationTarget,feedbackWanted:snapshot.feedbackWanted}
+  };
+  const content=serializeWorkContent(structuredClone(snapshot));
+  delete content.mediaLibrary;
+  if(editorMode==='book')delete content.documentPages;
+  else delete content.bookPages;
+  return assertPersistableDocument({
+    ...meta,summary,genres,topics,contentRating,formatId,genreIds,audienceIds,tagIds,
+    cover:snapshot.cover,plainText:snapshot.content,content
+  });
+}
+
+export function copyRecoveredDraft(work){
+  const id=crypto.randomUUID();
+  return {
+    ...studioSnapshot(work),id,draftId:id,draftRevision:0,publicationStatus:'draft',
+    evaluationStatus:'closed',status:'draft',title:`${work.title} — восстановленная копия`
+  };
+}
+
+export function createDraftJournal(storage,project){
+  const writer=crypto.randomUUID();
+  const scope=owner=>`fraktum-studio:${encodeURIComponent(project)}:${owner}:`;
+  const key=(owner,id)=>`${scope(owner)}${id}:${writer}`;
+  return {
+    write(owner,id,entry){
+      const storageKey=key(owner,id);
+      storage.setItem(storageKey,JSON.stringify(entry));
+      return storageKey;
+    },
+    read(owner){
+      const prefix=scope(owner),items=[];
+      for(let index=0;index<storage.length;index++){
+        const storageKey=storage.key(index);
+        if(!storageKey?.startsWith(prefix))continue;
+        try{
+          const entry=JSON.parse(storage.getItem(storageKey));
+          if(entry?.snapshot?.authorId===owner&&UUID.test(entry.id)&&UUID.test(entry.mutation)){
+            items.push({...entry,storageKey});
+          }
+        }catch{/* An invalid recovery entry remains available on the device. */}
+      }
+      return items.sort((a,b)=>b.savedAt-a.savedAt);
+    },
+    clear(storageKey,mutation){
+      if(storageKey&&JSON.parse(storage.getItem(storageKey)||'null')?.mutation===mutation)storage.removeItem(storageKey);
+    }
+  };
+}
+
+export function recoverStudioDrafts(remote,local,journal){
+  const result=new Map();
+  for(const work of [...local,...remote])result.set(work.draftId,work);
+  for(const entry of journal){
+    const server=result.get(entry.id);
+    if(server?.draftMutation===entry.mutation)continue;
+    if(server?.recovery){
+      const copy=copyRecoveredDraft(entry.snapshot);
+      result.set(copy.draftId,{...copy,recovery:{...entry,id:copy.draftId,revision:0,ready:false},saveStatus:'Восстановленная копия с этого устройства'});
+      continue;
+    }
+    const revision=server?.draftMutation&&server.draftMutation===entry.priorMutation?server.draftRevision:entry.revision;
+    const conflicted=server&&server.draftRevision>revision;
+    const work={...entry.snapshot,saveConflict:!!conflicted,draftId:entry.id,draftRevision:revision,recovery:{...entry,revision,ready:false},
+      saveStatus:conflicted?'Конфликт версий. Правки сохранены на устройстве.':'Восстановлено с этого устройства'};
+    if(server&&server.draftRevision>=revision){
+      for(const field of ['cloudId','fragmentCloudId','publicationStatus','evaluationStatus','version','draftMutation'])work[field]=server[field];
+    }
+    result.set(entry.id,work);
+  }
+  return [...result.values()];
+}

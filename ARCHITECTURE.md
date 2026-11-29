@@ -4,8 +4,16 @@ The application is a browser ES-module client served by `server.mjs` in
 development and copied to `dist/` by `build.mjs` for Vercel. Runtime configuration
 is generated before app startup from the deployment environment. Supabase Auth,
 Postgres REST/RPC and Storage provide the production backend; localStorage holds
-the current browser session and a cache of draft/UI state, not a substitute cloud
-backend. Production state starts without seeded demo entities.
+a project-scoped OTP session, pending Studio revisions and cached UI state. Production state starts without seeded demo entities.
+
+Studio keeps editable snapshots in owner-scoped `lit_studio_drafts`. The
+editor records pending changes locally before debouncing cloud writes. The
+save RPC checks the expected revision and acknowledges a mutation ID. A
+publication commits a new version and its taxonomy in the same transaction.
+Evaluation uses explicit excerpts and a separate open/closed state.
+`lit-work-assets` remains private. The application signs only the paths
+required by the active view and uses a short-lived in-memory cache. Storage
+policies grant readers access to objects referenced by published versions.
 
 - `src/app.js` owns bootstrap, event dispatch and legacy application orchestration.
   `src/pages.js` renders the shell and pages; the right chat shell keeps drawer and

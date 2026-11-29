@@ -1,3 +1,4 @@
+import {workAssetPath,workAssetRef} from './WorkAsset.js';
 import {hasLegacyRecovery,preserveLegacyImage} from './LegacyMediaRecovery.js';
 /** One durable image model shared by every editor and reader surface. */
 export const PAGE_WIDTH=760;
@@ -27,11 +28,9 @@ export function normalizeMediaObject(input={},pageId='',bounds={}){
     x=clamp(x,0,pageWidth-mediaWidth);
   }
   const zIndex=Math.max(1,finite(input.zIndex??input.z,2));
-  const assetPath=String(input.assetPath||input.storagePath||'');
+  const assetPath=String(input.assetPath||input.storagePath||workAssetPath(input.url||input.src));
   const legacyMediaKey=input.legacyMediaKey||preserveLegacyImage(input.url||input.src);
-  const storageRoot=String(globalThis.__FRAKTUM_CONFIG__?.VITE_SUPABASE_URL||'').trim().replace(/\/$/,'');
-  const resolvedPath=assetPath&&storageRoot?`${storageRoot}/storage/v1/object/public/lit-work-assets/${assetPath.split('/').map(encodeURIComponent).join('/')}`:'';
-  const url=durableImageUrl(input.url||input.src)||durableImageUrl(resolvedPath);
+  const url=workAssetRef(assetPath)||durableImageUrl(input.url||input.src);
   return {...input,...(legacyMediaKey?{legacyMediaKey}:{}),id:input.id||crypto.randomUUID(),type:'image',assetId:input.assetId||'',assetPath,storagePath:assetPath,url,src:url,pageId,x,y,width:mediaWidth,height,zIndex,layoutMode,wrapMode,alt:String(input.alt||''),caption:String(input.caption||''),
     // Legacy geometry is an adapter for the existing canvas shell, never HTML.
     w:mediaWidth,h:height,z:zIndex,wrap:wrapMode==='none'?'none':'auto',rotation:finite(input.rotation,0),fit:input.fit==='contain'?'contain':'cover',locked:!!input.locked,gap:clamp(finite(input.gap,14),0,60)};
@@ -53,7 +52,7 @@ export function migrateEmbeddedImages(html,pageId){
 }
 
 export function normalizePageMedia(page){
-  if(page.image){const key=preserveLegacyImage(page.image);if(key){page.canvas??={background:{},objects:[]};page.canvas.background??={};page.canvas.background.backgroundRecoveryKey=key;}page.image=durableImageUrl(page.image);}
+  if(page.image){const key=preserveLegacyImage(page.image);if(key){page.canvas??={background:{},objects:[]};page.canvas.background??={};page.canvas.background.backgroundRecoveryKey=key;}page.image=workAssetRef(workAssetPath(page.image))||durableImageUrl(page.image);}
   if(!page.canvas){
     const migrated=migrateEmbeddedImages(page.html,page.id);
     page.canvas={background:{color:'#f7f1e5',image:'',fit:'cover'},textColor:'#191715',objects:[{id:`body-${page.id}`,type:'text',role:'body',x:72,y:72,w:616,h:936,z:1,rotation:0,html:migrated.html,flow:true,locked:false,style:{fontFamily:'Georgia',fontSize:18,lineHeight:1.55,padding:6}},...migrated.images]};
@@ -68,7 +67,14 @@ export function normalizePageMedia(page){
   });
   page.canvas.objects.push(...migratedImages);
   page.html=page.canvas.objects.filter(object=>object.type==='text').map(object=>object.html||'').join('');
-  if(page.canvas.background?.image){const key=preserveLegacyImage(page.canvas.background.image);if(key)page.canvas.background.backgroundRecoveryKey=key;page.canvas.background.image=durableImageUrl(page.canvas.background.image);}
+  const background=page.canvas.background;
+  if(background){
+    const key=preserveLegacyImage(background.image);
+    if(key)background.backgroundRecoveryKey=key;
+    const path=background.assetPath||background.storagePath||workAssetPath(background.image);
+    if(path)Object.assign(background,{assetPath:path,storagePath:path,image:workAssetRef(path)});
+    else background.image=durableImageUrl(background.image);
+  }
   return page;
 }
 

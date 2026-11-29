@@ -1,17 +1,29 @@
 import {config} from './config.js';
-import {serializeWorkContent} from './editor/MediaModel.js';
-import {assertPersistableDocument} from './editor/Serialization.js';
+import {workAssetRef,storageSignedUrl} from './editor/WorkAsset.js';
+import {studioCommitPayload} from './editor/StudioDraft.js';
 import {validateProfileImage} from './profile/ProfileMediaService.js';
 const SUPABASE_URL=config.supabaseUrl;
 const SUPABASE_KEY=config.supabasePublishableKey;
-const SESSION_KEY='d20-supabase-session-v1';
+const LEGACY_SESSION_KEY='d20-supabase-session-v1';
+const SESSION_KEY=`fraktum-literary-session:${SUPABASE_URL}`;
 
 let session=loadSession();
 let sessionRefresh=null;
 let sessionRevision=0;
 
 function loadSession(){
-  try{return JSON.parse(localStorage.getItem(SESSION_KEY)||'null');}catch{return null;}
+  try{
+    const current=localStorage.getItem(SESSION_KEY);
+    if(current)return JSON.parse(current);
+    const legacy=JSON.parse(localStorage.getItem(LEGACY_SESSION_KEY)||'null');
+    const payload=legacy?.access_token?.split('.')[1];
+    if(!payload)return null;
+    const claims=JSON.parse(globalThis.atob(payload.replaceAll('-','+').replaceAll('_','/')));
+    if(claims.iss!==`${SUPABASE_URL}/auth/v1`)return null;
+    localStorage.setItem(SESSION_KEY,JSON.stringify(legacy));
+    localStorage.removeItem(LEGACY_SESSION_KEY);
+    return legacy;
+  }catch{return null;}
 }
 function saveSession(next){sessionRevision++;session=next||null;if(session)localStorage.setItem(SESSION_KEY,JSON.stringify(session));else localStorage.removeItem(SESSION_KEY);return session;}
 function authHeaders(json=true){
@@ -26,7 +38,7 @@ async function parse(res,service='Supabase API'){
   if(!res.ok){
     const details=[data?.msg,data?.message,data?.error_description,data?.error,typeof data==='string'?data:null].find(value=>typeof value==='string'&&value.trim());
     const error=new Error(`${service} ${res.status}${details?`: ${details.trim()}`:''}`);
-    error.status=res.status;
+    error.status=res.status;error.code=data?.code;
     throw error;
   }
   return data;
@@ -45,8 +57,9 @@ export async function ensureSession(){
     // Token rotation must be single-flight: parallel profile/catalogue requests
     // otherwise invalidate one another's refresh token.
     if(!sessionRefresh)sessionRefresh=refreshSession().finally(()=>{sessionRefresh=null;});
+    const revision=sessionRevision;
     try{await sessionRefresh;}catch(error){
-      if(error.status===400||error.status===401)saveSession(null);
+      if(revision===sessionRevision&&(error.status===400||error.status===401))saveSession(null);
       throw error;
     }
   }
@@ -54,61 +67,6 @@ export async function ensureSession(){
 }
 export function getSession(){return session;}
 export function isCloudAuthenticated(){return !!session?.access_token;}
-
-export async function openFraktumGame(){
-  const gameUrl=String(config.gameUrl||'https://fraktum-tcg-main.vercel.app').replace(/\/$/,'');
-  let gameOrigin='';
-  try{gameOrigin=new URL(gameUrl).origin;}catch{throw new Error('Некорректный адрес FRAKTUM TCG');}
-
-  let popup=null;
-  let cleanupTimer=null;
-
-  const cleanup=()=>{
-    window.removeEventListener('message',handleGameAuthRequest);
-    if(cleanupTimer)clearTimeout(cleanupTimer);
-  };
-
-  const handleGameAuthRequest=async event=>{
-    if(!popup||event.source!==popup||event.origin!==gameOrigin)return;
-    if(event.data?.type!=='fraktum:auth-request')return;
-
-    await ensureSession().catch(()=>null);
-    if(!session?.access_token||!session?.refresh_token)return;
-
-    let projectRef='';
-    try{projectRef=new URL(SUPABASE_URL).hostname.split('.')[0]||'';}catch{}
-    if(event.data?.projectRef&&projectRef&&event.data.projectRef!==projectRef)return;
-
-    popup.postMessage({
-      type:'fraktum:auth-session',
-      projectRef,
-      session:{
-        access_token:session.access_token,
-        refresh_token:session.refresh_token,
-        expires_at:session.expires_at||null,
-        token_type:session.token_type||'bearer',
-        user:session.user||null
-      }
-    },gameOrigin);
-
-    cleanupTimer=setTimeout(cleanup,1800);
-  };
-
-  window.addEventListener('message',handleGameAuthRequest);
-
-  // Open immediately inside the click gesture so Safari/Chrome do not treat it
-  // as an async popup and block it.
-  popup=window.open(gameUrl,'fraktum-tcg');
-
-  if(!popup){
-    cleanup();
-    throw new Error('Браузер заблокировал открытие FRAKTUM TCG. Разреши всплывающие окна для сайта.');
-  }
-
-  void ensureSession().catch(()=>null);
-  cleanupTimer=setTimeout(cleanup,12000);
-  return popup;
-}
 
 export async function signOut(){
   try{
@@ -259,17 +217,32 @@ export async function removeProfileMedia(kind){
 
 const inFilter=ids=>ids.map(x=>`\"${String(x).replaceAll('"','')}\"`).join(',');
 export function publicObjectUrl(bucket,path){return `${SUPABASE_URL}/storage/v1/object/public/${bucket}/${String(path).split('/').map(encodeURIComponent).join('/')}`;}
-export async function uploadPublicMedia(bucket,path,file){
+async function uploadMedia(bucket,path,file){
   await ensureSession(); if(!session?.access_token)throw new Error('Войдите в аккаунт');
   const res=await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`,{method:'POST',headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${session.access_token}`,'Content-Type':file.type||'application/octet-stream','x-upsert':'false'},body:file});
-  await parse(res);return publicObjectUrl(bucket,path);
+  await parse(res,'Supabase Storage');
+}
+
+export async function uploadPublicMedia(bucket,path,file){
+  await uploadMedia(bucket,path,file);
+  return publicObjectUrl(bucket,path);
+}
+
+export async function signWorkAsset(path,actor){
+  await ensureSession();
+  if(!session?.access_token||session.user?.id!==actor)throw new Error('Сессия изменилась');
+  const response=await fetch(`${SUPABASE_URL}/storage/v1/object/sign/lit-work-assets/${path.split('/').map(encodeURIComponent).join('/')}`,{
+    method:'POST',headers:authHeaders(),body:JSON.stringify({expiresIn:300})
+  });
+  const data=await parse(response,'Supabase Storage');
+  return storageSignedUrl(SUPABASE_URL,data?.signedURL);
 }
 
 export async function uploadWorkAsset(path,file){
   await ensureSession();if(!session?.user?.id)throw new Error('Войдите в аккаунт');
   if(!String(path).startsWith(`${session.user.id}/`))path=`${session.user.id}/${path}`;
-  const url=await uploadPublicMedia('lit-work-assets',path,file);
-  return {storagePath:path,url};
+  await uploadMedia('lit-work-assets',path,file);
+  return {storagePath:path,url:workAssetRef(path)};
 }
 
 export async function fetchPublicFeed(){
@@ -381,7 +354,9 @@ export async function fetchModerationReports(){
 export async function setModerationReportStatus(id,status){
   await ensureSession();
   const patch={status};if(['resolved','dismissed'].includes(status))patch.resolved_at=new Date().toISOString();
-  return rest(`lit_reports?id=eq.${encodeURIComponent(id)}`,{method:'PATCH',body:patch,headers:{Prefer:'return=representation'}});
+  const rows=await rest(`lit_reports?id=eq.${encodeURIComponent(id)}`,{method:'PATCH',body:patch,headers:{Prefer:'return=representation'}});
+  if(!rows?.[0]?.id)throw new Error('Сервер не подтвердил изменение жалобы');
+  return rows[0];
 }
 export async function requestAuthorVerification(note=''){
   await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Сначала войдите');
@@ -406,91 +381,150 @@ export async function resolveAuthorVerification(id,status){
 const kindToDb=(kind)=>({Роман:'novel',Повесть:'novella',Рассказ:'story',Стихотворение:'poem',Фрагмент:'other'}[kind]||'other');
 const kindFromDb=(kind)=>({novel:'Роман',novella:'Повесть',story:'Рассказ',poem:'Стихотворение',other:'Другое'}[kind]||'Другое');
 
+async function listRows(query,{pageSize=100}={}){
+  const results=[];
+  for(let offset=0;;offset+=pageSize){
+    const rows=await rest(`${query}&limit=${pageSize}&offset=${offset}`);
+    if(!Array.isArray(rows))throw new Error('Сервер вернул некорректный список');
+    results.push(...rows);
+    if(rows.length<pageSize)return results;
+  }
+}
+
+async function listWorkReviews(ids){
+  const results=[],pageSize=100;
+  for(let offset=0;;offset+=pageSize){
+    const rows=await rpc('lit_list_work_reviews',{p_works:ids,p_limit:pageSize,p_offset:offset});
+    results.push(...rows);
+    if(rows.length<pageSize)return results;
+  }
+}
+
+function workFromRows(w,v,profile,taxonomy){
+  const meta=v.evaluation_meta||{},content=v.content||{};
+  return {
+    id:`cloud:${w.id}`,cloud:true,cloudId:w.id,cloudVersionId:v.id,authorId:w.author_id,
+    author:profile?.nickname||profile?.username||'Автор',title:v.title||w.title,summary:w.summary||'',
+    kind:kindFromDb(w.kind),genres:w.genres||[],tags:w.topics||[],cover:w.cover_path||'/assets/home/reading-cover.png',
+    version:String(v.version_no),rating:0,ratingsCount:0,authorActivity:50,createdAt:w.created_at,
+    minutes:Math.max(1,Math.ceil(String(v.plain_text||'').length/900)),
+    publicationStatus:w.status==='published'&&v.published_at?'published':'draft',
+    evaluationStatus:v.evaluation_open?'open':'closed',targetType:meta.targetType||'Фрагмент',
+    evaluationTarget:meta.evaluationTarget||'Фрагмент',evaluationText:v.evaluation_excerpt||'',
+    feedbackWanted:meta.feedbackWanted||[],content:v.plain_text||'',creationType:content.creationType||'work',
+    editorMode:content.editorMode||'document',documentPages:content.documentPages||[],bookPages:content.bookPages||[],
+    mediaLibrary:content.mediaLibrary||[],contentRating:w.content_rating||'general',topics:w.topics||[],
+    formatId:w.format_id||null,writingStatus:w.writing_status||'draft',...taxonomy
+  };
+}
+
 export async function fetchCloudLiterature(){
-  await ensureSession();const me=session?.user?.id;if(!me)return {works:[],reviews:[]};
-  const fragments=await rest(`lit_fragments?author_id=eq.${me}&select=id,author_id,title,content,plain_text,visibility,evaluation_open,created_at,updated_at,published_at&order=updated_at.desc&limit=200`);
-  const ownFragments=(fragments||[]).map(fragment=>({id:`fragment:${fragment.id}`,cloud:true,fragmentCloudId:fragment.id,authorId:fragment.author_id,author:'Автор',title:fragment.title,kind:'Фрагмент',genres:[],summary:'',cover:'',version:'1',rating:0,ratingsCount:0,content:fragment.plain_text||'',creationType:'fragment',editorMode:fragment.content?.editorMode||'document',documentPages:fragment.content?.documentPages||[{id:`page-${fragment.id}`,html:''}],bookPages:fragment.content?.bookPages||[],mediaLibrary:fragment.content?.mediaLibrary||[],publicationStatus:fragment.visibility==='public'?'published':'draft',evaluationStatus:fragment.evaluation_open?'open':'closed',status:fragment.evaluation_open?'evaluation':'draft',evaluationText:fragment.plain_text||'',feedbackWanted:[],minutes:Math.max(1,Math.ceil((fragment.plain_text||'').length/900)),createdAt:fragment.created_at}));
-  const works=await rest('lit_works?select=id,author_id,title,summary,kind,status,genres,topics,content_rating,cover_path,format_id,created_at,updated_at,published_at,writing_status&order=updated_at.desc&limit=200');
-  if(!works?.length)return {works:ownFragments,reviews:[]};
-  const workIds=works.map(w=>w.id);
-  const [versions,profiles,reviews,workGenres,workAudiences,workTags]=await Promise.all([
-    rest(`lit_work_versions?work_id=in.(${inFilter(workIds)})&select=id,work_id,version_no,title,content,plain_text,evaluation_open,evaluation_excerpt,evaluation_meta,published_at,created_at&order=version_no.desc`),
-    rest(`lit_profiles?id=in.(${inFilter([...new Set(works.map(w=>w.author_id))])})&select=id,username,nickname,avatar_path,account_role,author_verified`),
-    rest(`lit_reviews?work_id=in.(${inFilter(workIds)})&select=id,reviewer_id,work_id,version_id,scope,anonymous,rating,category_ratings,body,annotations,created_at&order=created_at.desc`),
-    rest(`lit_work_genres?work_id=in.(${inFilter(workIds)})&select=work_id,genre_id,is_primary&limit=1000`),rest(`lit_work_audiences?work_id=in.(${inFilter(workIds)})&select=work_id,audience_id&limit=1000`),rest(`lit_work_tags?work_id=in.(${inFilter(workIds)})&select=work_id,tag_id&limit=5000`)
+  await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Войдите в аккаунт');
+  const [works,fragments,draftRows]=await Promise.all([
+    listRows('lit_works?select=id,author_id,title,summary,kind,status,genres,topics,content_rating,cover_path,format_id,created_at,writing_status&order=id'),
+    listRows(`lit_fragments?author_id=eq.${me}&select=id,author_id,title,content,plain_text,visibility,evaluation_open,created_at,studio_draft_id&order=id`),
+    listRows(`lit_studio_drafts?author_id=eq.${me}&select=id,work_id,fragment_id,revision,mutation_id,snapshot&order=id`)
   ]);
-  const reviewerIds=[...new Set((reviews||[]).map(r=>r.reviewer_id))];
-  const [reviewers,reactions]=await Promise.all([
-    reviewerIds.length?rest(`lit_profiles?id=in.(${inFilter(reviewerIds)})&select=id,username,nickname,avatar_path`):Promise.resolve([]),
-    reviews?.length?rest(`lit_review_reactions?review_id=in.(${inFilter(reviews.map(r=>r.id))})&select=review_id,user_id,reaction`):Promise.resolve([])
-  ]);
-  const pm=Object.fromEntries((profiles||[]).map(p=>[p.id,p]));
-  const rpm=Object.fromEntries((reviewers||[]).map(p=>[p.id,p]));
-  const versionById=Object.fromEntries((versions||[]).map(v=>[v.id,v]));
-  const uiWorks=[...ownFragments];
-  const uiIdByCloud={};
-  for(const w of works){
-    const vs=(versions||[]).filter(v=>v.work_id===w.id).sort((a,b)=>b.version_no-a.version_no);
-    let v;
-    if(w.author_id===me)v=vs[0];
-    else v=vs.find(x=>x.published_at)||vs.find(x=>x.evaluation_open);
-    if(!v)continue;
-    const prof=pm[w.author_id]||{};
-    const meta=v.evaluation_meta||{};const content=v.content||{};
-    const id=`cloud:${w.id}`;uiIdByCloud[w.id]=id;
-    uiWorks.push({
-      id,cloud:true,cloudId:w.id,cloudVersionId:v.id,authorId:w.author_id,author:prof.nickname||prof.username||'Автор',
-      title:w.title,summary:w.summary||'',kind:kindFromDb(w.kind),genres:w.genres||[],tags:w.topics||[],cover:w.cover_path||'/assets/home/reading-cover.png',
-      version:String(v.version_no),rating:0,ratingsCount:0,authorActivity:50,createdAt:w.created_at,minutes:Math.max(1,Math.ceil(String(v.plain_text||'').length/900)),
-      publicationStatus:w.status==='published'&&!!v.published_at?'published':'draft',evaluationStatus:v.evaluation_open?'open':'closed',status:v.evaluation_open?'evaluation':(w.status==='published'&&v.published_at?'published':'draft'),
-      targetType:meta.targetType||'Фрагмент',evaluationTarget:meta.evaluationTarget||'Фрагмент',evaluationText:v.evaluation_excerpt||'',feedbackWanted:meta.feedbackWanted||[],content:v.plain_text||'',
-      creationType:content.creationType||'work',editorMode:content.editorMode||'document',documentPages:content.documentPages||[],bookPages:content.bookPages||[],mediaLibrary:content.mediaLibrary||[],contentRating:w.content_rating||'general',topics:w.topics||[],formatId:w.format_id||null,writingStatus:w.writing_status||'draft',genreIds:(workGenres||[]).filter(row=>row.work_id===w.id).sort((a,b)=>Number(b.is_primary)-Number(a.is_primary)).map(row=>row.genre_id),audienceIds:(workAudiences||[]).filter(row=>row.work_id===w.id).map(row=>row.audience_id),tagIds:(workTags||[]).filter(row=>row.work_id===w.id).map(row=>row.tag_id)
-    });
+  const uiWorks=[],workDrafts=[],uiReviews=[];
+  const draftWorkIds=new Set(draftRows.map(row=>row.work_id));
+  const ownStates=new Map();
+  for(let offset=0;offset<works.length;offset+=40){
+    const group=works.slice(offset,offset+40);
+    const ids=inFilter(group.map(w=>w.id));
+    const [versions,profiles,reviews,genres,audiences,tags]=await Promise.all([
+      listRows(`lit_work_versions?work_id=in.(${ids})&select=id,work_id,version_no,title,content,plain_text,evaluation_open,evaluation_excerpt,evaluation_meta,published_at,created_at&order=id`),
+      rest(`lit_profiles?id=in.(${inFilter([...new Set(group.map(w=>w.author_id))])})&select=id,username,nickname`),
+      listWorkReviews(group.map(work=>work.id)),
+      listRows(`lit_work_genres?work_id=in.(${ids})&select=work_id,genre_id,is_primary&order=work_id,genre_id`),
+      listRows(`lit_work_audiences?work_id=in.(${ids})&select=work_id,audience_id&order=work_id,audience_id`),
+      listRows(`lit_work_tags?work_id=in.(${ids})&select=work_id,tag_id&order=work_id,tag_id`)
+    ]);
+    const profileById=new Map(profiles.map(profile=>[profile.id,profile]));
+    const versionById=new Map(versions.map(version=>[version.id,version]));
+    for(const work of group){
+      const history=versions.filter(version=>version.work_id===work.id).sort((a,b)=>b.version_no-a.version_no);
+      const published=work.status==='published'?history.find(version=>version.published_at):null;
+      const taxonomy={
+        genreIds:genres.filter(row=>row.work_id===work.id).sort((a,b)=>Number(b.is_primary)-Number(a.is_primary)).map(row=>row.genre_id),
+        audienceIds:audiences.filter(row=>row.work_id===work.id).map(row=>row.audience_id),
+        tagIds:tags.filter(row=>row.work_id===work.id).map(row=>row.tag_id)
+      };
+      if(published)uiWorks.push(workFromRows(work,published,profileById.get(work.author_id),taxonomy));
+      if(work.author_id!==me)continue;
+      const evaluation=history.find(version=>version.evaluation_open);
+      ownStates.set(work.id,{publicationStatus:published?'published':'draft',evaluationStatus:evaluation?'open':'closed',version:String(published?.version_no||history[0]?.version_no||'0.1')});
+      // Use the latest legacy document, skipping the new excerpt-only rows.
+      const legacy=history.find(version=>version.content?.editorMode||version.published_at)||history[0];
+      if(legacy&&!draftWorkIds.has(work.id)){
+        const draft=workFromRows(work,legacy,profileById.get(work.author_id),taxonomy);
+        if(evaluation)draft.evaluationText=evaluation.evaluation_excerpt||'';
+        workDrafts.push({...draft,...ownStates.get(work.id),draftId:work.id,draftRevision:0});
+      }
+    }
+    for(let start=0;start<reviews.length;start+=40){
+      const batch=reviews.slice(start,start+40);
+      const reviewerIds=[...new Set(batch.map(row=>row.reviewer_id).filter(Boolean))];
+      const [reviewers,reactions]=await Promise.all([
+        reviewerIds.length?rest(`lit_profiles?id=in.(${inFilter(reviewerIds)})&select=id,username,nickname`):[],
+        listRows(`lit_review_reactions?review_id=in.(${inFilter(batch.map(row=>row.id))})&select=review_id,user_id,reaction&order=review_id,user_id`)
+      ]);
+      for(const row of batch){
+        const reviewer=reviewers.find(profile=>profile.id===row.reviewer_id);
+        const rs=reactions.filter(reaction=>reaction.review_id===row.id);
+        uiReviews.push({
+          id:`cloud-review:${row.id}`,cloud:true,cloudId:row.id,workId:`cloud:${row.work_id}`,
+          versionId:row.version_id,version:String(row.version_no||versionById.get(row.version_id)?.version_no||''),scope:row.scope,
+          authorId:row.anonymous&&row.reviewer_id!==me?null:row.reviewer_id,author:reviewer?.nickname||reviewer?.username||'Читатель',
+          anonymous:!!row.anonymous,rating:Number(row.rating||0),comment:row.body||'',categories:row.category_ratings||{},
+          annotations:row.annotations||[],reactions:{helpful:rs.filter(x=>x.reaction==='helpful').length,
+            disagree:rs.filter(x=>x.reaction==='disagree').length,unhelpful:rs.filter(x=>x.reaction==='unhelpful').length},
+          myReaction:rs.find(x=>x.user_id===me)?.reaction||null,createdAt:row.created_at
+        });
+      }
+    }
   }
-  const uiReviews=(reviews||[]).map(r=>{
-    const rp=rpm[r.reviewer_id]||{};const vr=versionById[r.version_id];const rs=(reactions||[]).filter(x=>x.review_id===r.id);
-    return {id:`cloud-review:${r.id}`,cloud:true,cloudId:r.id,workId:uiIdByCloud[r.work_id]||`cloud:${r.work_id}`,version:String(vr?.version_no||''),scope:r.scope,authorId:r.reviewer_id,author:rp.nickname||rp.username||'Читатель',anonymous:!!r.anonymous,rating:Number(r.rating||0),comment:r.body||'',categories:r.category_ratings||{},annotations:r.annotations||[],reactions:{helpful:rs.filter(x=>x.reaction==='helpful').length,disagree:rs.filter(x=>x.reaction==='disagree').length,unhelpful:rs.filter(x=>x.reaction==='unhelpful').length},myReaction:rs.find(x=>x.user_id===me)?.reaction||null,createdAt:r.created_at};
+  for(const w of uiWorks){
+    const rs=uiReviews.filter(r=>r.workId===w.id&&r.scope==='full'&&r.versionId===w.cloudVersionId);
+    if(rs.length){w.rating=rs.reduce((a,r)=>a+r.rating,0)/rs.length;w.ratingsCount=rs.length;}
+  }
+  for(const fragment of fragments.filter(item=>!item.studio_draft_id)){
+    workDrafts.push({id:`fragment:${fragment.id}`,draftId:fragment.id,draftRevision:0,fragmentCloudId:fragment.id,
+      authorId:me,author:'Автор',title:fragment.title,kind:'Фрагмент',genres:[],summary:'',cover:'',version:'1',
+      content:fragment.plain_text||'',creationType:'fragment',editorMode:fragment.content?.editorMode||'document',
+      documentPages:fragment.content?.documentPages||[],bookPages:fragment.content?.bookPages||[],
+      mediaLibrary:fragment.content?.mediaLibrary||[],publicationStatus:'draft',
+      evaluationStatus:fragment.evaluation_open?'open':'closed',evaluationText:fragment.plain_text||'',
+      feedbackWanted:[],createdAt:fragment.created_at});
+  }
+  for(const row of draftRows){
+    const fragment=fragments.find(item=>item.id===row.fragment_id);
+    workDrafts.push({...row.snapshot,id:row.snapshot.id||row.id,authorId:me,
+      draftId:row.id,draftRevision:Number(row.revision),draftMutation:row.mutation_id,cloudId:row.work_id,
+      fragmentCloudId:row.fragment_id,publicationStatus:'draft',evaluationStatus:fragment?.evaluation_open?'open':'closed',
+      ...ownStates.get(row.work_id)});
+  }
+  uiReviews.sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
+  return {works:uiWorks,reviews:uiReviews,drafts:workDrafts};
+}
+
+export async function saveCloudStudioDraft(snapshot,{id,revision,mutation,action,actor}){
+  await ensureSession();
+  if(!actor||session?.user?.id!==actor)throw new Error('Сессия изменилась');
+  const result=await rpc('lit_save_studio_draft',{
+    p_id:id,p_revision:revision,p_mutation:mutation,p_snapshot:snapshot,p_action:action,
+    p_public:studioCommitPayload(snapshot,action,kindToDb(snapshot.kind))
   });
-  for(const w of uiWorks){const rs=uiReviews.filter(r=>r.workId===w.id&&r.scope==='full');if(rs.length){w.rating=rs.reduce((a,r)=>a+r.rating,0)/rs.length;w.ratingsCount=rs.length;}}
-  return {works:uiWorks,reviews:uiReviews};
-}
-
-export async function saveCloudWork(local,{mode='draft'}={}){
-  await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Сначала войдите');
-  const content=assertPersistableDocument(serializeWorkContent(local));
-  let workId=local.cloudId||null;
-  const published=mode==='published'||local.publicationStatus==='published';
-  const workPayload={title:local.title||'Без названия',summary:local.summary||'',kind:kindToDb(local.kind),status:published?'published':'draft',genres:local.genres||[],topics:local.topics||[],content_rating:local.contentRating||'general'};
-  let work;
-  if(workId){
-    const rows=await rest(`lit_works?id=eq.${workId}`,{method:'PATCH',body:{...workPayload,...(published?{published_at:local.publishedAt||new Date().toISOString()}:{})},headers:{Prefer:'return=representation'}});work=rows?.[0];
-  }else{
-    const rows=await rest('lit_works',{method:'POST',body:{author_id:me,...workPayload,...(published?{published_at:new Date().toISOString()}:{})},headers:{Prefer:'return=representation'}});work=rows?.[0];workId=work?.id;
+  if(result?.id!==id||!Number.isSafeInteger(Number(result.revision))||result.mutation_id!==mutation){
+    throw new Error('Сервер не подтвердил сохранение черновика');
   }
-  if(!workId)throw new Error('Не удалось сохранить произведение');
-  const versionPayload={title:local.title||'Без названия',content,plain_text:local.content||'',evaluation_open:mode==='evaluation'||local.evaluationStatus==='open',evaluation_excerpt:local.evaluationText||'',evaluation_meta:{targetType:local.targetType||'Фрагмент',evaluationTarget:local.evaluationTarget||'Фрагмент',feedbackWanted:local.feedbackWanted||[]},...(published?{published_at:local.publishedAt||new Date().toISOString()}:{})};
-  let version;
-  if(local.cloudVersionId){
-    const rows=await rest(`lit_work_versions?id=eq.${local.cloudVersionId}`,{method:'PATCH',body:versionPayload,headers:{Prefer:'return=representation'}});version=rows?.[0];
-  }else{
-    const existing=await rest(`lit_work_versions?work_id=eq.${workId}&select=id,version_no&order=version_no.desc&limit=1`);const next=(existing?.[0]?.version_no||0)+1;
-    const rows=await rest('lit_work_versions',{method:'POST',body:{work_id:workId,created_by:me,version_no:next,...versionPayload},headers:{Prefer:'return=representation'}});version=rows?.[0];
-  }
-  if(!version)throw new Error('Не удалось сохранить версию');
-  return {work,version};
+  return result;
 }
-
-export async function saveCloudWorkTaxonomy(workId,taxonomy){return rpc('lit_replace_work_taxonomy',{p_work:workId,p_format:taxonomy.formatId||null,p_genres:(taxonomy.genreIds||[]).slice(0,3),p_audiences:taxonomy.audienceIds||[],p_tags:(taxonomy.tagIds||[]).slice(0,30)});}
 
 export async function saveCloudReview({work,review}){
-  await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Сначала войдите');
-  if(!work?.cloudId||!work?.cloudVersionId)return null;
-  const payload={reviewer_id:me,work_id:work.cloudId,version_id:work.cloudVersionId,scope:review.scope||'evaluation',anonymous:!!review.anonymous,rating:Number(review.rating||0),category_ratings:review.categories||{},body:review.comment||'',annotations:review.annotations||[],updated_at:new Date().toISOString()};
-  let existing;
-  if(review.cloudId)existing=[{id:review.cloudId}];
-  else existing=await rest(`lit_reviews?reviewer_id=eq.${me}&work_id=eq.${work.cloudId}&version_id=eq.${work.cloudVersionId}&scope=eq.${encodeURIComponent(review.scope||'evaluation')}&select=id&limit=1`);
-  if(existing?.[0]?.id){const rows=await rest(`lit_reviews?id=eq.${existing[0].id}`,{method:'PATCH',body:payload,headers:{Prefer:'return=representation'}});return rows?.[0]||null;}
-  const rows=await rest('lit_reviews',{method:'POST',body:payload,headers:{Prefer:'return=representation'}});return rows?.[0]||null;
+  if(!work?.cloudId||!work?.cloudVersionId)throw new Error('Для рецензии нужна облачная версия');
+  return rpc('lit_save_work_review',{p_review:{work_id:work.cloudId,version_id:work.cloudVersionId,
+    scope:review.scope||'evaluation',anonymous:!!review.anonymous,rating:Number(review.rating||0),
+    category_ratings:review.categories||{},body:review.comment||'',annotations:review.annotations||[]}});
 }
 
 export async function setCloudReviewReaction(reviewId,reaction){
@@ -514,21 +548,16 @@ export async function createEvaluationSession(targetCount){
   return {id:rows[0].session_id,items:rows.map(row=>({position:row.item_id,workId:`cloud:${row.work_id}`,cloudWorkId:row.work_id,versionId:row.version_id,title:row.title,plainText:row.plain_text,status:'pending'}))};
 }
 export async function completeEvaluationItem(sessionId,position){return rpc('lit_complete_evaluation_item',{p_session:sessionId,p_position:position});}
-export async function fetchEvaluationCatalog({limit=24,offset=0}={}){
-  const pageSize=Math.min(50,Number(limit)||24),start=Math.max(0,Number(offset)||0);
-  const [versions,fragments]=await Promise.all([rest(`lit_work_versions?evaluation_open=eq.true&select=id,work_id,title,plain_text,created_at&order=created_at.desc&limit=${pageSize}&offset=${start}`),rest(`lit_fragments?visibility=eq.public&evaluation_open=eq.true&select=id,work_id,version_id,title,plain_text,published_at&order=published_at.desc&limit=${pageSize}&offset=${start}`)]);
-  if(!versions?.length&&!fragments?.length)return [];
-  const ids=[...new Set((versions||[]).map(version=>version.work_id))],works=await rest(`lit_works?id=in.(${inFilter(ids)})&select=id,author_id,title,summary,genres,topics,cover_path&limit=50`),workMap=Object.fromEntries((works||[]).map(work=>[work.id,work]));
-  const workItems=(versions||[]).map(version=>{const work=workMap[version.work_id]||{};return {versionId:version.id,cloudWorkId:version.work_id,workId:`cloud:${version.work_id}`,title:work.title||version.title,summary:work.summary||'',genres:work.genres||[],topics:work.topics||[],cover:work.cover_path||'',plainText:version.plain_text||'',minutes:Math.max(1,Math.ceil(String(version.plain_text||'').length/900)),createdAt:version.created_at};});
-  const fragmentItems=(fragments||[]).map(fragment=>({fragmentId:fragment.id,versionId:fragment.version_id||`fragment:${fragment.id}`,cloudWorkId:fragment.work_id,workId:fragment.work_id?`cloud:${fragment.work_id}`:`fragment:${fragment.id}`,title:fragment.title,summary:'Фрагмент',genres:[],topics:[],cover:'',plainText:fragment.plain_text||'',minutes:Math.max(1,Math.ceil(String(fragment.plain_text||'').length/900)),createdAt:fragment.published_at}));
-  return [...fragmentItems,...workItems].sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt)).slice(0,pageSize);
-}
-export async function saveCloudFragment(local,{publish=true}={}){
-  await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Войдите в аккаунт');
-  const content=assertPersistableDocument({type:'doc',content:[{type:'paragraph',text:local.content||''}],...serializeWorkContent(local)});
-  const payload={author_id:me,work_id:local.cloudId||null,version_id:local.cloudVersionId||null,title:local.title||'Без названия',content,plain_text:local.content||'',visibility:publish?'public':'private',evaluation_open:publish,updated_at:new Date().toISOString(),...(publish?{published_at:local.publishedAt||new Date().toISOString()}:{})};
-  if(local.fragmentCloudId){const rows=await rest(`lit_fragments?id=eq.${local.fragmentCloudId}&author_id=eq.${me}`,{method:'PATCH',body:payload,headers:{Prefer:'return=representation'}});return rows?.[0];}
-  const rows=await rest('lit_fragments',{method:'POST',body:payload,headers:{Prefer:'return=representation'}});return rows?.[0];
+export async function fetchEvaluationCatalog({limit=24,offset=0,filters={}}={}){
+  const kinds=(filters.kinds||[]).map(kind=>kind==='Фрагмент'?'fragment':kindToDb(kind));
+  const rows=await rpc('lit_list_evaluation_excerpts',{p_limit:limit,p_offset:offset,
+    p_filters:{...filters,kinds}});
+  return rows.map(row=>({
+    fragmentId:row.fragment_id,versionId:row.fragment_id?`fragment:${row.fragment_id}`:row.version_id,
+    cloudVersionId:row.version_id,cloudWorkId:row.work_id,workId:row.work_id?`cloud:${row.work_id}`:`fragment:${row.fragment_id}`,
+    title:row.title,version:String(row.version_no||''),summary:row.fragment_id?'Фрагмент':'',
+    genres:row.genres||[],topics:[],plainText:row.plain_text||'',minutes:Math.max(1,Math.ceil((row.plain_text||'').length/900)),createdAt:row.created_at
+  }));
 }
 export async function createCloudAnnotation(annotation){
   await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Войдите в аккаунт');

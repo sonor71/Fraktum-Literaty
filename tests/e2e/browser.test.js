@@ -40,7 +40,7 @@ test('browser executes registration, OTP, session restore and logout against HTT
   await page.waitForSelector('.app-shell');
   await page.locator('[data-action="cloud-logout"]').click();
   await page.waitForSelector('#loginOtpRequestForm');
-  assert.equal(await page.evaluate(()=>localStorage.getItem('d20-supabase-session-v1')),null);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('fraktum-literary-session:https://e2e.supabase.co')),null);
   await page.reload();
   await page.waitForSelector('.onboard-card');
   assert.equal(await page.locator('.app-shell').count(),0);
