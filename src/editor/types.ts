@@ -23,13 +23,15 @@ export interface CanvasObjectBase {
 }
 
 export interface TextDocument {
-  type: 'doc';
-  content: Array<Record<string, unknown>>;
+  version: 1;
+  doc: { type: 'doc'; content?: Array<Record<string, unknown>> };
 }
 
 export interface TextObject extends CanvasObjectBase {
   type: 'text';
-  content: TextDocument;
+  textDocument?: TextDocument;
+  html: string;
+  plainText?: string;
   style: Record<string, string | number | null>;
 }
 
@@ -40,7 +42,8 @@ export interface ImageObject extends CanvasObjectBase {
   assetPath: string;
   url: string;
   pageId: string;
-  layoutMode: 'flow' | 'free';
+  layoutMode: 'flow' | 'free' | 'inline';
+  stack: 'normal' | 'behind' | 'above';
   wrapMode: 'left' | 'right' | 'center' | 'full' | 'around' | 'none';
   alt: string;
   caption: string;
@@ -56,6 +59,7 @@ export type CanvasObject = TextObject | ImageObject;
 export interface CanvasPage {
   id: string;
   type: PageType;
+  chapter?: { id: string; title: string; level: 1 | 2 };
   width: number;
   height: number;
   background: PageBackground;

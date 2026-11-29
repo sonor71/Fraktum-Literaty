@@ -30,6 +30,7 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
     const request=route.request(),url=new URL(request.url()),method=request.method();
     const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,PATCH,DELETE,OPTIONS'};
     const reply=(data,status=200)=>route.fulfill({status,contentType:'application/json',headers,body:JSON.stringify(data)});
+    if(fixture.offline)return route.abort('internetdisconnected');
     if(method==='OPTIONS')return reply(null,200);
     let body;
     try{body=request.postDataJSON();}catch{body=null;}
@@ -196,8 +197,8 @@ export async function createBrowserHarness(){
   return {
     browser,baseURL,
     async close(){await browser.close();server.kill();},
-    async scenario(t,{authenticated=true,viewport={width:1366,height:900},reducedMotion='reduce',fixture=createBackendFixture(),path='/'}={}){
-      const context=await browser.newContext({viewport,reducedMotion,permissions:['clipboard-read','clipboard-write']});
+    async scenario(t,{authenticated=true,viewport={width:1366,height:900},reducedMotion='reduce',fixture=createBackendFixture(),path='/',isMobile=false,hasTouch=false}={}){
+      const context=await browser.newContext({viewport,reducedMotion,isMobile,hasTouch,permissions:['clipboard-read','clipboard-write']});
       const errors=[];
       t.after(async()=>{await context.close();});
       await context.route(`${BACKEND_ORIGIN}/**`,fixture.handle);

@@ -1,11 +1,13 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import {bundleStudio} from './scripts/studio-bundle.mjs';
 import {fileURLToPath} from 'node:url';
 import {createRuntimeConfig,loadEnvironment,serializeRuntimeConfig} from './scripts/runtime-config.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const environment=loadEnvironment(root);
 const runtimeConfig=createRuntimeConfig(environment);
+const studioBundles=bundleStudio(root);
 const port=Number(environment.PORT||5173);
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.json':'application/json','.webmanifest':'application/manifest+json','.ico':'image/x-icon'};
 http.createServer((req,res)=>{
@@ -13,6 +15,9 @@ http.createServer((req,res)=>{
   let rel;
   try{rel=decodeURIComponent(new URL(req.url||'/',`http://${req.headers.host}`).pathname);}
   catch{res.writeHead(400,{'Content-Type':'text/plain; charset=utf-8'});res.end('Invalid URL');return;}
+  if(studioBundles.has(rel)){
+    res.setHeader('Content-Type','text/javascript; charset=utf-8');res.end(studioBundles.get(rel));return;
+  }
   if(rel==='/runtime-config.js'){
     res.setHeader('Content-Type','text/javascript; charset=utf-8');res.setHeader('Cache-Control','no-store, max-age=0');res.end(serializeRuntimeConfig(runtimeConfig));return;
   }

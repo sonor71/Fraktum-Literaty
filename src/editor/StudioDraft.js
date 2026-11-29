@@ -1,4 +1,5 @@
 import {serializeWorkContent} from './MediaModel.js';
+import {decodeDraftRecovery,encodeDraftRecovery} from './DraftCompression.js';
 import {assertPersistableDocument} from './Serialization.js';
 
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -8,8 +9,24 @@ export function draftIdentity(work){
   return UUID.test(id)?id:crypto.randomUUID();
 }
 
+function compactPages(pages){
+  return pages?.map(page=>{
+    if(!Array.isArray(page.canvas?.objects))return page;
+    const {html,...layout}=page;
+    if(html&&html!==page.canvas.objects.filter(object=>object.type==='text').map(object=>object.html||'').join(''))layout.html=html;
+    const objects=page.canvas.objects.map(object=>{
+      if(object.type!=='text'||object.textDocument?.version!==1||typeof object.html!=='string')return object;
+      const {plainText,...text}=object;
+      return text;
+    });
+    return {...layout,canvas:{...page.canvas,objects}};
+  });
+}
+
 export function studioSnapshot(work){
   const {draftId,draftRevision,draftMutation,recovery,saveStatus,saveConflict,inFlightMutation,cloud,cloudId,cloudVersionId,fragmentCloudId,...snapshot}=work;
+  snapshot.documentPages=compactPages(snapshot.documentPages);
+  snapshot.bookPages=compactPages(snapshot.bookPages);
   assertPersistableDocument(snapshot);
   return structuredClone(snapshot);
 }
@@ -42,12 +59,22 @@ export function copyRecoveredDraft(work){
 
 export function createDraftJournal(storage,project){
   const writer=crypto.randomUUID();
+  const compressedKeys=new Set();
   const scope=owner=>`fraktum-studio:${encodeURIComponent(project)}:${owner}:`;
   const key=(owner,id)=>`${scope(owner)}${id}:${writer}`;
   return {
     write(owner,id,entry){
       const storageKey=key(owner,id);
-      storage.setItem(storageKey,JSON.stringify(entry));
+      const serialized=JSON.stringify(entry);
+      if(compressedKeys.has(storageKey))storage.setItem(storageKey,encodeDraftRecovery(serialized,entry.mutation));
+      else{
+        try{storage.setItem(storageKey,serialized);}
+        catch(error){
+          if(error?.name!=='QuotaExceededError')throw error;
+          storage.setItem(storageKey,encodeDraftRecovery(serialized,entry.mutation));
+          compressedKeys.add(storageKey);
+        }
+      }
       return storageKey;
     },
     read(owner){
@@ -56,7 +83,7 @@ export function createDraftJournal(storage,project){
         const storageKey=storage.key(index);
         if(!storageKey?.startsWith(prefix))continue;
         try{
-          const entry=JSON.parse(storage.getItem(storageKey));
+          const entry=decodeDraftRecovery(storage.getItem(storageKey));
           if(entry?.snapshot?.authorId===owner&&UUID.test(entry.id)&&UUID.test(entry.mutation)){
             items.push({...entry,storageKey});
           }
@@ -65,7 +92,10 @@ export function createDraftJournal(storage,project){
       return items.sort((a,b)=>b.savedAt-a.savedAt);
     },
     clear(storageKey,mutation){
-      if(storageKey&&JSON.parse(storage.getItem(storageKey)||'null')?.mutation===mutation)storage.removeItem(storageKey);
+      if(storageKey&&JSON.parse(storage.getItem(storageKey)||'null')?.mutation===mutation){
+        storage.removeItem(storageKey);
+        compressedKeys.delete(storageKey);
+      }
     }
   };
 }

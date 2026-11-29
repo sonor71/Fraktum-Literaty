@@ -109,7 +109,7 @@ test('browser: failed editor image renders an actionable error instead of filena
 test('browser: legacy HTML figure keeps its original snapshot until image recovery succeeds',async t=>{
   const {page,fixture,errors}=await harness.scenario(t);
   const source=`data:image/png;base64,${fs.readFileSync('public/icons/icon-192.png').toString('base64')}`;
-  const snapshot=JSON.stringify({works:[{id:'legacy-work',authorId:USER_ID,title:'Старый черновик',editorMode:'document',creationType:'draft',status:'draft',publicationStatus:'draft',content:'Старый текст',documentPages:[{id:'legacy-page',html:`<p>Старый текст</p><figure class="embedded-media wrap-left" style="width:40%"><img src="${source}" alt="Старое фото"><figcaption>Старая подпись</figcaption></figure>`}],mediaLibrary:[]}],ui:{page:'create',selectedStudioWorkId:'legacy-work'}});
+  const snapshot=JSON.stringify({works:[{id:'legacy-work',authorId:USER_ID,title:'Старый черновик',editorMode:'document',creationType:'draft',status:'draft',publicationStatus:'draft',content:'Старый текст',documentPages:[{id:'legacy-page',html:`<h2><strong>Старый текст</strong></h2><p style="text-align:right"><em>Старая строка</em></p><figure class="embedded-media wrap-left" style="width:40%"><img src="${source}" alt="Старое фото"><figcaption>Старая подпись</figcaption></figure>`}],mediaLibrary:[]}],ui:{page:'create',selectedStudioWorkId:'legacy-work'}});
   await page.evaluate(snapshot=>localStorage.setItem('d20-platform-v4',snapshot),snapshot);
   await page.reload();
   await page.locator('.menu-toggle').click();
@@ -117,7 +117,11 @@ test('browser: legacy HTML figure keeps its original snapshot until image recove
   await page.waitForSelector('.legacy-media-warning');
   assert.equal(await page.evaluate(()=>localStorage.getItem('d20-platform-v4')),snapshot);
   const image=await imageModel(page);assert.equal(image.caption,'Старая подпись');assert.equal(image.layoutMode,'flow');assert.equal(image.wrapMode,'left');
-  await page.locator('.canvas-text-content').fill('Правки до восстановления');
+  const legacyText=page.locator('#freePageCanvas .canvas-text-content');
+  await legacyText.locator('h2 strong').waitFor();
+  await legacyText.press('Control+End');
+  await legacyText.press('Enter');
+  await page.keyboard.insertText('Правки до восстановления');
   await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent.includes('на этом устройстве'));
   assert.equal(await page.evaluate(()=>localStorage.getItem('d20-platform-v4')),snapshot);
   await page.locator('[data-action="restore-legacy-media"]').click();
@@ -126,6 +130,11 @@ test('browser: legacy HTML figure keeps its original snapshot until image recove
   const restored=await imageModel(page);
   assert.ok(restored.assetPath);assert.equal(restored.caption,'Старая подпись');assert.equal(restored.legacyMediaKey,undefined);
   assert.equal((await page.evaluate(()=>localStorage.getItem('d20-platform-v4'))).includes('data:image'),false);
+  const migrated=fixture.tables.lit_studio_drafts[0].snapshot.documentPages[0].canvas.objects.find(object=>object.type==='text');
+  assert.equal(migrated.textDocument.version,1);
+  assert.match(migrated.html,/<h2><strong>Старый текст<\/strong><\/h2>/);
+  assert.match(migrated.html,/text-align: right/);
+  assert.match(migrated.html,/Правки до восстановления/);
   assert.equal(fixture.objects.size,1);assert.deepEqual(errors,[]);assert.deepEqual(fixture.failures,[]);
 });
 

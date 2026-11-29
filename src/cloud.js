@@ -217,8 +217,9 @@ export async function removeProfileMedia(kind){
 
 const inFilter=ids=>ids.map(x=>`\"${String(x).replaceAll('"','')}\"`).join(',');
 export function publicObjectUrl(bucket,path){return `${SUPABASE_URL}/storage/v1/object/public/${bucket}/${String(path).split('/').map(encodeURIComponent).join('/')}`;}
-async function uploadMedia(bucket,path,file){
+async function uploadMedia(bucket,path,file,actor){
   await ensureSession(); if(!session?.access_token)throw new Error('Войдите в аккаунт');
+  if(actor&&session.user?.id!==actor)throw new Error('Учётная запись изменилась во время загрузки');
   const res=await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`,{method:'POST',headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${session.access_token}`,'Content-Type':file.type||'application/octet-stream','x-upsert':'false'},body:file});
   await parse(res,'Supabase Storage');
 }
@@ -238,10 +239,10 @@ export async function signWorkAsset(path,actor){
   return storageSignedUrl(SUPABASE_URL,data?.signedURL);
 }
 
-export async function uploadWorkAsset(path,file){
+export async function uploadWorkAsset(path,file,actor){
   await ensureSession();if(!session?.user?.id)throw new Error('Войдите в аккаунт');
   if(!String(path).startsWith(`${session.user.id}/`))path=`${session.user.id}/${path}`;
-  await uploadMedia('lit-work-assets',path,file);
+  await uploadMedia('lit-work-assets',path,file,actor||session.user.id);
   return {storagePath:path,url:workAssetRef(path)};
 }
 
