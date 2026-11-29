@@ -23,4 +23,5 @@ jobs:
           VITE_SUPABASE_URL: https://ci-placeholder.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_configuration_check
       - run: npx playwright-core install --with-deps chromium
+      - run: sudo apt-get install -y poppler-utils
       - run: npm run test:e2e

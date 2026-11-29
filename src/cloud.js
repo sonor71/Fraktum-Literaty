@@ -217,8 +217,9 @@ export async function removeProfileMedia(kind){
 
 const inFilter=ids=>ids.map(x=>`\"${String(x).replaceAll('"','')}\"`).join(',');
 export function publicObjectUrl(bucket,path){return `${SUPABASE_URL}/storage/v1/object/public/${bucket}/${String(path).split('/').map(encodeURIComponent).join('/')}`;}
-async function uploadMedia(bucket,path,file){
+async function uploadMedia(bucket,path,file,actor){
   await ensureSession(); if(!session?.access_token)throw new Error('Войдите в аккаунт');
+  if(actor&&session.user?.id!==actor)throw new Error('Учётная запись изменилась во время загрузки');
   const res=await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}/${path.split('/').map(encodeURIComponent).join('/')}`,{method:'POST',headers:{apikey:SUPABASE_KEY,Authorization:`Bearer ${session.access_token}`,'Content-Type':file.type||'application/octet-stream','x-upsert':'false'},body:file});
   await parse(res,'Supabase Storage');
 }
@@ -238,10 +239,10 @@ export async function signWorkAsset(path,actor){
   return storageSignedUrl(SUPABASE_URL,data?.signedURL);
 }
 
-export async function uploadWorkAsset(path,file){
+export async function uploadWorkAsset(path,file,actor){
   await ensureSession();if(!session?.user?.id)throw new Error('Войдите в аккаунт');
   if(!String(path).startsWith(`${session.user.id}/`))path=`${session.user.id}/${path}`;
-  await uploadMedia('lit-work-assets',path,file);
+  await uploadMedia('lit-work-assets',path,file,actor||session.user.id);
   return {storagePath:path,url:workAssetRef(path)};
 }
 
@@ -414,7 +415,7 @@ function workFromRows(w,v,profile,taxonomy){
     feedbackWanted:meta.feedbackWanted||[],content:v.plain_text||'',creationType:content.creationType||'work',
     editorMode:content.editorMode||'document',documentPages:content.documentPages||[],bookPages:content.bookPages||[],
     mediaLibrary:content.mediaLibrary||[],contentRating:w.content_rating||'general',topics:w.topics||[],
-    formatId:w.format_id||null,writingStatus:w.writing_status||'draft',...taxonomy
+    formatId:w.format_id||null,writingStatus:content.publication?.status||w.writing_status||'draft',publication:content.publication,textStyles:content.textStyles,...taxonomy
   };
 }
 
@@ -518,6 +519,37 @@ export async function saveCloudStudioDraft(snapshot,{id,revision,mutation,action
     throw new Error('Сервер не подтвердил сохранение черновика');
   }
   return result;
+}
+
+function ownDraft(work,actor){
+  if(!actor||session?.user?.id!==actor||work.authorId!==actor)throw new Error('Черновик недоступен');
+}
+export async function fetchStudioHistory(work,actor){
+  await ensureSession();
+  ownDraft(work,actor);
+  const [privateRows,publicRows]=await Promise.all([
+    work.draftRevision?listRows(`lit_studio_checkpoints?draft_id=eq.${encodeURIComponent(work.draftId)}&author_id=eq.${actor}&select=id,name,comment,created_at,revision&order=created_at.desc`):[],
+    work.cloudId?listRows(`lit_work_versions?work_id=eq.${encodeURIComponent(work.cloudId)}&published_at=not.is.null&select=id,title,version_no,created_at,published_at,content&order=version_no.desc`):[]
+  ]);
+  return [...privateRows.map(row=>({...row,source:'checkpoint'})),...publicRows.filter(row=>row.published_at).map(row=>({
+    id:row.id,source:'published',name:row.content?.publication?.edition||row.title,version:row.version_no,created_at:row.created_at||row.published_at
+  }))].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
+}
+
+export async function createStudioCheckpoint(work,actor,{name,comment,id}){
+  await ensureSession();ownDraft(work,actor);
+  return rpc('lit_create_studio_checkpoint',{p_draft:work.draftId,p_revision:work.draftRevision,p_id:id,p_name:name,p_comment:comment});
+}
+
+export async function fetchStudioVersion(work,actor,source,id){
+  await ensureSession();ownDraft(work,actor);
+  const clean=encodeURIComponent(id);
+  const rows=source==='checkpoint'
+    ?await rest(`lit_studio_checkpoints?id=eq.${clean}&draft_id=eq.${encodeURIComponent(work.draftId)}&author_id=eq.${actor}&select=id,snapshot&limit=1`)
+    :await rest(`lit_work_versions?id=eq.${clean}&work_id=eq.${encodeURIComponent(work.cloudId)}&published_at=not.is.null&select=id,title,plain_text,content,published_at&limit=1`);
+  const row=rows?.[0];
+  if(!row||source!=='checkpoint'&&!row.published_at)throw new Error('Версия недоступна');
+  return source==='checkpoint'?row.snapshot:{...row.content,title:row.title,content:row.plain_text};
 }
 
 export async function saveCloudReview({work,review}){

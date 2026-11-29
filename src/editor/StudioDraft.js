@@ -1,4 +1,6 @@
+import {publicationDetails} from '../publishing/PublicationModel.js';
 import {serializeWorkContent} from './MediaModel.js';
+import {decodeDraftRecovery,encodeDraftRecovery} from './DraftCompression.js';
 import {assertPersistableDocument} from './Serialization.js';
 
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -8,8 +10,24 @@ export function draftIdentity(work){
   return UUID.test(id)?id:crypto.randomUUID();
 }
 
+function compactPages(pages){
+  return pages?.map(page=>{
+    if(!Array.isArray(page.canvas?.objects))return page;
+    const {html,...layout}=page;
+    if(html&&html!==page.canvas.objects.filter(object=>object.type==='text').map(object=>object.html||'').join(''))layout.html=html;
+    const objects=page.canvas.objects.map(object=>{
+      if(object.type!=='text'||object.textDocument?.version!==1||typeof object.html!=='string')return object;
+      const {plainText,...text}=object;
+      return text;
+    });
+    return {...layout,canvas:{...page.canvas,objects}};
+  });
+}
+
 export function studioSnapshot(work){
   const {draftId,draftRevision,draftMutation,recovery,saveStatus,saveConflict,inFlightMutation,cloud,cloudId,cloudVersionId,fragmentCloudId,...snapshot}=work;
+  snapshot.documentPages=compactPages(snapshot.documentPages);
+  snapshot.bookPages=compactPages(snapshot.bookPages);
   assertPersistableDocument(snapshot);
   return structuredClone(snapshot);
 }
@@ -24,6 +42,9 @@ export function studioCommitPayload(snapshot,action,kind){
   };
   const content=serializeWorkContent(structuredClone(snapshot));
   delete content.mediaLibrary;
+  const details=publicationDetails(snapshot.publication);
+  const {comment,...publicDetails}=details;
+  content.publication=publicDetails;
   if(editorMode==='book')delete content.documentPages;
   else delete content.bookPages;
   return assertPersistableDocument({
@@ -42,22 +63,56 @@ export function copyRecoveredDraft(work){
 
 export function createDraftJournal(storage,project){
   const writer=crypto.randomUUID();
+  const compressedKeys=new Set(),checkpointMutations=new Map();
   const scope=owner=>`fraktum-studio:${encodeURIComponent(project)}:${owner}:`;
   const key=(owner,id)=>`${scope(owner)}${id}:${writer}`;
+  const patchKey=storageKey=>`${storageKey}:pages`;
+  const header=storageKey=>JSON.parse(storage.getItem(storageKey)||'null');
+  function pagePatches(storageKey){
+    try{return header(patchKey(storageKey));}catch{return null;}
+  }
   return {
     write(owner,id,entry){
       const storageKey=key(owner,id);
-      storage.setItem(storageKey,JSON.stringify(entry));
+      const serialized=JSON.stringify(entry);
+      if(compressedKeys.has(storageKey))storage.setItem(storageKey,encodeDraftRecovery(serialized,entry.mutation));
+      else{
+        try{storage.setItem(storageKey,serialized);}
+        catch(error){
+          if(error?.name!=='QuotaExceededError')throw error;
+          storage.setItem(storageKey,encodeDraftRecovery(serialized,entry.mutation));
+          compressedKeys.add(storageKey);
+        }
+      }
+      checkpointMutations.set(storageKey,entry.mutation);
+      storage.removeItem(patchKey(storageKey));
+      return storageKey;
+    },
+    writePages(owner,id,{baseMutation,revision,mutation,priorMutation,savedAt,pages,writingStats}){
+      const storageKey=key(owner,id);
+      if(checkpointMutations.get(storageKey)!==baseMutation||storage.getItem(storageKey)===null)throw new Error('Локальный снимок изменился');
+      assertPersistableDocument(pages);
+      storage.setItem(patchKey(storageKey),JSON.stringify({baseMutation,id,revision,mutation,priorMutation,savedAt,pages,writingStats}));
       return storageKey;
     },
     read(owner){
       const prefix=scope(owner),items=[];
       for(let index=0;index<storage.length;index++){
         const storageKey=storage.key(index);
-        if(!storageKey?.startsWith(prefix))continue;
+        if(!storageKey?.startsWith(prefix)||storageKey.endsWith(':pages'))continue;
         try{
-          const entry=JSON.parse(storage.getItem(storageKey));
+          const entry=decodeDraftRecovery(storage.getItem(storageKey));
           if(entry?.snapshot?.authorId===owner&&UUID.test(entry.id)&&UUID.test(entry.mutation)){
+            const changes=pagePatches(storageKey);
+            if(changes?.baseMutation===entry.mutation&&changes.id===entry.id&&UUID.test(changes.mutation)&&Array.isArray(changes.pages)){
+              const valid=changes.pages.every(([field,index,page])=>['documentPages','bookPages'].includes(field)&&
+                Number.isInteger(index)&&entry.snapshot[field]?.[index]?.id===page?.id);
+              if(valid){
+                for(const [field,index,page] of changes.pages)entry.snapshot[field][index]=page;
+                if(changes.writingStats)entry.snapshot.writingStats=changes.writingStats;
+                Object.assign(entry,{mutation:changes.mutation,revision:changes.revision,priorMutation:changes.priorMutation,savedAt:changes.savedAt});
+              }
+            }
             items.push({...entry,storageKey});
           }
         }catch{/* An invalid recovery entry remains available on the device. */}
@@ -65,7 +120,14 @@ export function createDraftJournal(storage,project){
       return items.sort((a,b)=>b.savedAt-a.savedAt);
     },
     clear(storageKey,mutation){
-      if(storageKey&&JSON.parse(storage.getItem(storageKey)||'null')?.mutation===mutation)storage.removeItem(storageKey);
+      if(!storageKey)return;
+      const base=header(storageKey);
+      const changes=pagePatches(storageKey);
+      const latest=changes?.baseMutation===base?.mutation?changes?.mutation:base?.mutation;
+      if(latest!==mutation)return;
+      storage.removeItem(storageKey);
+      storage.removeItem(patchKey(storageKey));
+      compressedKeys.delete(storageKey);checkpointMutations.delete(storageKey);
     }
   };
 }

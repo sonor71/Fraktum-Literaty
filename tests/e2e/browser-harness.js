@@ -9,7 +9,7 @@ export const USER_ID='11111111-1111-4111-8111-111111111111';
 export const POST_ID='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 export const BACKEND_ORIGIN='https://e2e.supabase.co';
 export const PROFILE={id:USER_ID,username:'regression',nickname:'Regression Author',first_name:'Test',last_name:'Author',account_role:'author',author_verified:true,is_admin:false,xp:0,reviewer_reputation:0,bio:'Browser regression profile',avatar_path:null,banner_path:null};
-const TABLES=['lit_profiles','lit_posts','lit_post_media','lit_post_reactions','lit_comments','lit_comment_reactions','lit_genres','lit_topics','lit_work_formats','lit_audience_segments','lit_tags','lit_profile_favorite_books','lit_profile_social_links','lit_profile_genre_preferences','lit_profile_topic_preferences','lit_follows','lit_user_achievements','lit_achievements','lit_profile_format_preferences','lit_profile_audience_preferences','lit_profile_tag_preferences','lit_author_verification_requests','lit_works','lit_work_versions','lit_reviews','lit_work_genres','lit_work_audiences','lit_work_tags','lit_review_reactions','lit_reading_progress','lit_conversation_members','lit_conversations','lit_messages','lit_calls','lit_call_signals','lit_notifications','lit_reports','lit_fragments','lit_review_annotations','lit_work_assets','lit_studio_drafts'];
+const TABLES=['lit_profiles','lit_posts','lit_post_media','lit_post_reactions','lit_comments','lit_comment_reactions','lit_genres','lit_topics','lit_work_formats','lit_audience_segments','lit_tags','lit_profile_favorite_books','lit_profile_social_links','lit_profile_genre_preferences','lit_profile_topic_preferences','lit_follows','lit_user_achievements','lit_achievements','lit_profile_format_preferences','lit_profile_audience_preferences','lit_profile_tag_preferences','lit_author_verification_requests','lit_works','lit_work_versions','lit_reviews','lit_work_genres','lit_work_audiences','lit_work_tags','lit_review_reactions','lit_reading_progress','lit_conversation_members','lit_conversations','lit_messages','lit_calls','lit_call_signals','lit_notifications','lit_reports','lit_fragments','lit_review_annotations','lit_work_assets','lit_studio_drafts','lit_studio_checkpoints'];
 
 function session(){
   return {access_token:'e2e-browser-access-token',refresh_token:'e2e-browser-refresh-token',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user:{id:USER_ID,email:'regression@example.test'}};
@@ -30,6 +30,7 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
     const request=route.request(),url=new URL(request.url()),method=request.method();
     const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,PATCH,DELETE,OPTIONS'};
     const reply=(data,status=200)=>route.fulfill({status,contentType:'application/json',headers,body:JSON.stringify(data)});
+    if(fixture.offline)return route.abort('internetdisconnected');
     if(method==='OPTIONS')return reply(null,200);
     let body;
     try{body=request.postDataJSON();}catch{body=null;}
@@ -59,6 +60,15 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
     }
     if(url.pathname.startsWith('/rest/v1/rpc/')){
       const rpc=url.pathname.split('/').at(-1);
+      if(rpc==='lit_create_studio_checkpoint'){
+        const draft=tables.lit_studio_drafts.find(row=>row.id===body.p_draft&&row.author_id===fixture.session.user.id);
+        if(!draft)return reply({message:'Draft unavailable'},403);
+        if(draft.revision!==body.p_revision)return reply({message:'Studio draft revision conflict',code:'PT409'},409);
+        const checkpoint={id:body.p_id,draft_id:draft.id,author_id:draft.author_id,revision:draft.revision,
+          name:body.p_name,comment:body.p_comment,snapshot:structuredClone(draft.snapshot),created_at:new Date().toISOString()};
+        tables.lit_studio_checkpoints.push(checkpoint);
+        return reply(checkpoint);
+      }
       if(rpc==='lit_save_studio_draft'){
         const {p_id:id,p_revision:expected,p_mutation:mutation,p_snapshot:snapshot,p_action:action,p_public:published}=body;
         const previous=tables.lit_studio_drafts.find(draft=>draft.id===id);
@@ -196,8 +206,8 @@ export async function createBrowserHarness(){
   return {
     browser,baseURL,
     async close(){await browser.close();server.kill();},
-    async scenario(t,{authenticated=true,viewport={width:1366,height:900},reducedMotion='reduce',fixture=createBackendFixture(),path='/'}={}){
-      const context=await browser.newContext({viewport,reducedMotion,permissions:['clipboard-read','clipboard-write']});
+    async scenario(t,{authenticated=true,viewport={width:1366,height:900},reducedMotion='reduce',fixture=createBackendFixture(),path='/',isMobile=false,hasTouch=false}={}){
+      const context=await browser.newContext({viewport,reducedMotion,isMobile,hasTouch,permissions:['clipboard-read','clipboard-write']});
       const errors=[];
       t.after(async()=>{await context.close();});
       await context.route(`${BACKEND_ORIGIN}/**`,fixture.handle);

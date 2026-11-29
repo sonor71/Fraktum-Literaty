@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {bundleStudio} from './scripts/studio-bundle.mjs';
 import {fileURLToPath} from 'node:url';
 import {createRuntimeConfig,loadEnvironment,serializeRuntimeConfig} from './scripts/runtime-config.mjs';
 
@@ -15,6 +16,7 @@ fs.mkdirSync(dist,{recursive:true});
 // App shell and source modules keep their paths.
 fs.cpSync(path.join(root,'index.html'),path.join(dist,'index.html'));
 fs.cpSync(path.join(root,'src'),path.join(dist,'src'),{recursive:true});
+for(const [modulePath,bundle] of bundleStudio(root))fs.writeFileSync(path.join(dist,modulePath),bundle);
 fs.writeFileSync(path.join(dist,'runtime-config.js'),serializeRuntimeConfig(runtimeConfig));
 
 // Files inside /public are served from the site root both locally and on Vercel.
