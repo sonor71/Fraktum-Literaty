@@ -62,6 +62,11 @@ const example=async(ext,data)=>{
   await fs.mkdir('docs/examples',{recursive:true});
   await fs.writeFile(`docs/examples/fraktum-publishing.${ext}`,data);
 };
+const screenshot=async(page,name)=>{
+  if(process.env.FRAKTUM_EXAMPLES!=='1'&&process.env.FRAKTUM_SCREENSHOTS!=='1')return;
+  await fs.mkdir('docs/screenshots',{recursive:true});
+  await page.screenshot({path:`docs/screenshots/${name}.png`,animations:'disabled'});
+};
 
 test('DOCX imports real Word structures and exports editable DOCX, PDF and valid EPUB resources',async t=>{
   const {page,fixture,errors}=await harness.scenario(t);
@@ -122,12 +127,10 @@ test('DOCX imports real Word structures and exports editable DOCX, PDF and valid
   assert.match(fonts.stdout.toString(),/TrueType.*yes\s+yes\s+yes/);
   await example('pdf',pdf);
   await page.evaluate(()=>document.querySelector('#studio-print-area')?.dispatchEvent(new globalThis.Event('dispose')));
+  await screenshot(page,'publishing-desktop');
   await page.keyboard.press('Escape');
   await page.locator('.modal-backdrop').waitFor({state:'hidden'});
-  if(process.env.FRAKTUM_EXAMPLES==='1'){
-    await fs.mkdir('docs/screenshots',{recursive:true});
-    await page.screenshot({path:'docs/screenshots/publishing-desktop.png',animations:'disabled'});
-  }
+  await screenshot(page,'publishing-editor-desktop');
   await preview(page,namedFile('roundtrip.epub',epub));
   assert.match(await page.locator('.publishing-chapters').innerText(),/Глава Пристань/);
   await confirm(page);
@@ -171,10 +174,7 @@ test('portable backups restore independent layouts and copy media through privat
   assert.doesNotMatch(strFromU8(archive['manifest.json']),/fixture-signature|access_token|refresh_token/);
   const original=fixture.objects.size;
   await preview(page,namedFile('copy.fraktum',portable));
-  if(process.env.FRAKTUM_EXAMPLES==='1'){
-    await fs.mkdir('docs/screenshots',{recursive:true});
-    await page.screenshot({path:'docs/screenshots/publishing-phone.png',animations:'disabled'});
-  }
+  await screenshot(page,'publishing-phone');
   await confirm(page);
   await page.locator('.page-list-item').last().click();
   assert.match(await page.locator('#freePageCanvas .ProseMirror').first().textContent(),/Отдельное содержание книги/);
@@ -225,6 +225,7 @@ test('planning stays private and restoring a checkpoint creates an independent d
   await link.locator('[type="submit"]').click();
   await page.locator('.planning-graph').waitFor();
   assert.match(await page.locator('.planning-graph').innerText(),/Анна.*Участница/s);
+  await screenshot(page,'publishing-planning-tablet');
   await page.keyboard.press('Escape');
   await action(page,'studio-history').click();
   const history=page.locator('#studioCheckpointForm');

@@ -107,19 +107,22 @@ async function measure({words,pages}){
     if(verifyReload){
       const saveRoute=`${BACKEND_ORIGIN}/rest/v1/rpc/lit_save_studio_draft`;
       const suffix=' Восстановление рукописи.';
+      const amendment=' Дополнение из журнала листов.';
       await context.route(saveRoute,route=>route.abort('internetdisconnected'));
       await body.press('Control+End');
       await page.keyboard.insertText(suffix);
       await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('fraktum-studio:')&&
         JSON.parse(localStorage.getItem(key)).encoding==='deflate-1'));
+      await page.keyboard.insertText(amendment);
+      await page.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('fraktum-studio:')&&key.endsWith(':pages')));
       await page.reload();
       await body.waitFor();
-      if(!(await body.textContent()).includes(suffix))throw new Error('The compressed recovery entry failed to restore the last edit');
+      if(!(await body.textContent()).includes(suffix+amendment))throw new Error('The compressed recovery entry and its page changes did not restore both edits');
       await context.unroute(saveRoute);
       await page.evaluate(()=>window.dispatchEvent(new Event('online')));
       await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
       const saved=fixture.tables.lit_studio_drafts[0].snapshot.documentPages[0].canvas.objects[0].html;
-      if(!saved.includes(suffix))throw new Error('Server fixture did not receive the restored edit');
+      if(!saved.includes(suffix+amendment))throw new Error('Server fixture did not receive both restored edits');
       offlineFixtureReload=true;
     }
     const journalBlocked=await page.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('fraktum-studio:')));
