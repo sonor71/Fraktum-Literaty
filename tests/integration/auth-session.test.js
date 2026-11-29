@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const expired = {access_token: 'test-access', refresh_token: 'test-refresh', expires_at: 1, user: {id: 'test-user'}};
 async function client(name) {
-  const stored = new Map([['d20-supabase-session-v1', JSON.stringify(expired)]]);
+  const stored = new Map([['fraktum-literary-session:https://fixture.supabase.co', JSON.stringify(expired)]]);
   globalThis.localStorage = {getItem: key => stored.get(key) || null, setItem: (key,value) => stored.set(key,value), removeItem: key => stored.delete(key)};
   globalThis.__FRAKTUM_CONFIG__ = {VITE_SUPABASE_URL: 'https://fixture.supabase.co', VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_session_fixture'};
   return import(`../../src/cloud.js?session-case=${name}`);
@@ -56,4 +56,22 @@ test('an in-flight token refresh cannot resurrect a session after logout', async
   await cloud.signOut();
   release(); await restoring;
   assert.equal(cloud.getSession(), null);
+});
+
+test('legacy authentication is restored only in the Supabase project that issued it',async()=>{
+  const legacyKey='d20-supabase-session-v1';
+  const issuer='https://fixture.supabase.co';
+  const accessToken=`eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({iss:`${issuer}/auth/v1`})).toString('base64url')}.legacy`;
+  const storage=new Map([[legacyKey,JSON.stringify({...expired,access_token:accessToken})]]);
+  globalThis.localStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
+  const sameProject=await import('../../src/cloud.js?session-case=legacy-issuer');
+  assert.equal(sameProject.getSession()?.access_token,accessToken);
+  assert.ok(storage.has(`fraktum-literary-session:${issuer}`));
+  assert.equal(storage.has(legacyKey),false);
+  storage.delete(`fraktum-literary-session:${issuer}`);
+  const wrongToken=`eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({iss:'https://another-project.supabase.co/auth/v1'})).toString('base64url')}.legacy`;
+  storage.set(legacyKey,JSON.stringify({...expired,access_token:wrongToken}));
+  const otherProject=await import('../../src/cloud.js?session-case=foreign-issuer');
+  assert.equal(otherProject.getSession(),null);
+  assert.ok(storage.has(legacyKey));
 });

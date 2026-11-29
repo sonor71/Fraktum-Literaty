@@ -34,7 +34,7 @@ in a new cloud task; see the saved environment startup instructions.
 - Integration tests exercise explicit HTTP request/response contracts and actual
   PostgreSQL SQL/RLS behavior in PGlite against an isolated prerequisite schema.
   The prerequisite schema is a fixture, not an invented production migration.
-- Browser tests use `playwright-core` and `/usr/bin/chromium`. Set `CHROMIUM_PATH`
+- Browser tests use `playwright-core` with system Chromium or an installed Playwright Chromium. Set `CHROMIUM_PATH`
   only to another permitted installed Chromium when necessary. Missing browser
   support is an error, not a silently passing smoke check.
 - Browser API fixtures are isolated from production and fail on unknown endpoints.

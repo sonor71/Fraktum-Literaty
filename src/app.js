@@ -1,15 +1,18 @@
-import {state,update,save,xpToLevel} from './state.js';
+import {state,update,save,xpToLevel,normalizeWork} from './state.js';
 import {ANNOTATION_TYPES,FEEDBACK_CATEGORIES} from './data.js';
 import * as pages from './pages.js';
 import {esc,modal,toast} from './ui.js';
 import {showFeedback,withOperation} from './feedback/OperationFeedback.js';
-import {ensureSession,getSession,openFraktumGame,signOut,getMyProfile,updateMyProfile,fetchPublicFeed,createCloudPost,toggleCloudPostLike,fetchPostComments,createCloudComment,setCloudCommentReaction,isCloudAuthenticated,requestOtp,verifyOtp,createMyProfile,checkServerConnection,findProfileByUsername,getOrCreateDirectConversation,getConversationPeer,createCloudCall,fetchIncomingCalls,getCloudCall,setCloudCallStatus,sendCloudCallSignal,fetchCloudCallSignals,fetchNotifications,markNotificationRead,markAllNotificationsRead,createReport,fetchModerationReports,setModerationReportStatus,requestAuthorVerification,fetchMyVerificationRequests,fetchVerificationRequests,resolveAuthorVerification,fetchCloudLiterature,saveCloudWork,saveCloudReview,setCloudReviewReaction,saveCloudReadingProgress,uploadWorkAsset,publicObjectUrl,fetchDiscoveryCatalogs,fetchMyProfileDetails,replaceMyProfileDetails,uploadProfileMedia,createEvaluationSession,completeEvaluationItem,fetchEvaluationCatalog,saveCloudFragment,createCloudAnnotation,deleteCloudAnnotation,fetchAuthorFeedback,saveCloudWorkTaxonomy} from './cloud.js';
+import {ensureSession,getSession,signOut,getMyProfile,updateMyProfile,fetchPublicFeed,createCloudPost,toggleCloudPostLike,fetchPostComments,createCloudComment,setCloudCommentReaction,isCloudAuthenticated,requestOtp,verifyOtp,createMyProfile,checkServerConnection,findProfileByUsername,getOrCreateDirectConversation,getConversationPeer,createCloudCall,fetchIncomingCalls,getCloudCall,setCloudCallStatus,sendCloudCallSignal,fetchCloudCallSignals,fetchNotifications,markNotificationRead,markAllNotificationsRead,createReport,fetchModerationReports,setModerationReportStatus,requestAuthorVerification,fetchMyVerificationRequests,fetchVerificationRequests,resolveAuthorVerification,fetchCloudLiterature,saveCloudStudioDraft,signWorkAsset,saveCloudReview,setCloudReviewReaction,saveCloudReadingProgress,uploadWorkAsset,publicObjectUrl,fetchDiscoveryCatalogs,fetchMyProfileDetails,replaceMyProfileDetails,uploadProfileMedia,createEvaluationSession,completeEvaluationItem,fetchEvaluationCatalog,createCloudAnnotation,deleteCloudAnnotation,fetchAuthorFeedback} from './cloud.js';
 import {AssetService} from './editor/AssetService.js';
 import {CallSession,CALL_STATUS_LABELS} from './CallSession.js';
 import {createEditorRoot} from './editor/EditorRoot.js';
 import {normalizeMediaObject,normalizePageMedia,workPages} from './editor/MediaModel.js';
 import {attachEditorImageStatus} from './editor/ImageStatus.js';
 import {createSaveQueue} from './editor/SaveQueue.js';
+import {config} from './config.js';
+import {createDraftJournal,draftIdentity,studioSnapshot,copyRecoveredDraft,recoverStudioDrafts} from './editor/StudioDraft.js';
+import {createWorkImageLoader,workAssetPath,workImageAttributes} from './editor/WorkAsset.js';
 import {hasLegacyRecovery,legacyImageFile,legacyRecoveryKeys,replaceLegacyReferences} from './editor/LegacyMediaRecovery.js';
 import {profileEditor} from './profile/ProfileEditor.js';
 import {normalizePreferences,normalizeUrl,parseRows,profilePayload} from './profile/ProfileService.js';
@@ -44,7 +47,10 @@ let selectedMediaFigure=null;
 let selectedCanvasObject=null;
 const PAGE_CANVAS_W=760;
 const PAGE_CANVAS_H=1080;
-let studioAutosaveTimer=null;
+const studioTimers=new Map();
+const draftJournal=createDraftJournal(localStorage,config.supabaseUrl);
+const workImages=createWorkImageLoader(signWorkAsset);
+const unprotectedDrafts=new Set();
 const queueStudioSave=createSaveQueue();
 let bookFlipLocked=false;
 let swipeStartX=null;
@@ -57,14 +63,13 @@ let pendingIncomingCallId=null;
 let incomingCallPolling=false;
 const seenIncomingCalls=new Set();
 const workAssets=new AssetService({
-  upload:(path,file)=>uploadWorkAsset(path,file),
-  resolveUrl:path=>publicObjectUrl('lit-work-assets',`${getSession()?.user?.id}/${path}`)
+  upload:uploadWorkAsset
 });
 const editorRoot=createEditorRoot({
   readContext:()=>{const ctx=currentCanvasState();return ctx?.page.id||null;},
   readSnapshot:()=>structuredClone(currentCanvasState()?.canvas||null),
   applySnapshot:snapshot=>{const ctx=currentCanvasState();if(!ctx||!snapshot)return;ctx.page.canvas=structuredClone(snapshot);save();render();},
-  onChange:()=>scheduleStudioAutosave()
+  onChange:()=>scheduleStudioAutosave(currentCanvasState()?.w)
 });
 document.addEventListener('keydown',event=>{
   if(!(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=='z'||!document.querySelector('#freePageCanvas'))return;
@@ -75,7 +80,7 @@ document.addEventListener('keydown',event=>{
 
 function render(){
   if(!authReady){app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
-  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){ const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
+  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
   const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();
@@ -88,6 +93,7 @@ function render(){
   if(focus?.isConnected&&persistentChat?.contains(focus))focus.focus({preventScroll:true});
   if(state.ui.toast){ app.insertAdjacentHTML('beforeend',toast(state.ui.toast)); setTimeout(()=>{update(s=>s.ui.toast=null,{persist:false}); const t=document.querySelector('.toast'); if(t)t.remove();},1800); }
   attachSpecial();
+  workImages.setActor(state.user.id);workImages.attach(app);
   chat.mount();
 }
 
@@ -121,7 +127,7 @@ let navigationRevision=0;
 let restoringNavigationScroll=false;
 async function go(page,{route={},historyMode='push',scroll={x:0,y:0},restorationId=null}={}){
   if(!NAVIGATION_PAGES.has(page)&&page!=='post')return;
-  if(document.querySelector('#workEditor')){syncStudioEditor();save();}
+  if(document.querySelector('#workEditor')){const work=captureStudioDraft();if(work?.recovery)recordStudioDraft(work);save();}
   if(historyMode==='push'&&!restoringNavigationScroll)rememberNavigationScroll();
   const revision=restorationId??++navigationRevision;
   if(restorationId==null){restoringNavigationScroll=false;clearTimeout(navigationScrollTimer);}
@@ -180,7 +186,7 @@ window.addEventListener('scroll',()=>{
 },{passive:true});
 window.addEventListener('popstate',()=>{restoreLocation().catch(error=>notify(`Не удалось перейти: ${error.message}`));});
 window.addEventListener('keydown',event=>{if(modalLifecycle.trap(event))return;if(event.key==='Escape'&&state.ui.chatPanelOpen&&!state.ui.modal){toggleChatPanel();}});
-function openModal(html,size){const markup=modal(html,size);update(s=>s.ui.modal=markup,{persist:false});modalLifecycle.open(markup);attachDialogControls(modalLifecycle.node);}
+function openModal(html,size){const markup=modal(html,size);update(s=>s.ui.modal=markup,{persist:false});modalLifecycle.open(markup);attachDialogControls(modalLifecycle.node);workImages.attach(modalLifecycle.node);}
 function closeModal(){return modalLifecycle.close();}
 
 const dialogBindings=new WeakSet();
@@ -203,13 +209,13 @@ function attachDialogControls(root){
 function attachSpecial(){
   const studioForm=document.querySelector('#workEditor');
   if(studioForm){
-    const metadataNames=new Set(['title','kind','summary','formatId','genres','audienceIds','tagIds','targetType','evaluationTarget','evaluationText','feedback']);
-    const captureMetadata=event=>{if(!metadataNames.has(event.target.name))return;const fields=collectEditor();if(!fields)return;const work=state.works.find(work=>work.id===fields.id);if(!work)return;const {id,...values}=fields;Object.assign(work,values);if(event.target.name==='title'){
+    const metadataNames=new Set(['title','kind','summary','contentRating','formatId','genres','audienceIds','tagIds','targetType','evaluationTarget','evaluationText','feedback']);
+    const captureMetadata=event=>{if(!metadataNames.has(event.target.name))return;const fields=collectEditor();if(!fields)return;const work=state.studioWorks.find(work=>work.id===fields.id);if(!work)return;const {id,...values}=fields;Object.assign(work,values);if(event.target.name==='title'){
       const current=currentCanvasState();editorRoot.begin('project title');
       for(const page of work.bookPages||[])if(page.type==='cover'||page.type==='title'){page.title=work.title;for(const object of page.canvas?.objects||[])if(object.type==='text'&&object.role==='title')object.html=`<div>${esc(work.title)}</div>`;}
       const titleObject=current?.canvas.objects.find(object=>object.type==='text'&&object.role==='title');if(titleObject){const content=document.querySelector(`[data-object-id="${CSS.escape(titleObject.id)}"] .canvas-text-content`);if(content)content.innerHTML=titleObject.html;}
       editorRoot.commit();
-    }save();scheduleStudioAutosave();};
+    }scheduleStudioAutosave();};
     studioForm.addEventListener('input',captureMetadata);studioForm.addEventListener('change',captureMetadata);
   }
   const reg=document.querySelector('#registrationOtpRequestForm'); if(reg) reg.addEventListener('submit',withOperation(handleRegistrationOtpRequest));
@@ -223,8 +229,8 @@ function attachSpecial(){
   const global=document.querySelector('#globalSearch'); if(global) global.addEventListener('keydown',e=>{if(e.key==='Enter') searchGlobal(e.target.value)});
   document.querySelectorAll('.rich-editor,.canvas-text-content,[data-book-field]').forEach(ed=>{
     ed.addEventListener('mouseup',()=>{rememberEditorSelection();syncEditorToolbar();});
-    ed.addEventListener('keyup',()=>{rememberEditorSelection();updateEditorWordCount();syncEditorToolbar();scheduleStudioAutosave();});
-    ed.addEventListener('input',()=>{updateEditorWordCount();scheduleStudioAutosave();});
+    ed.addEventListener('keyup',()=>{rememberEditorSelection();updateEditorWordCount();syncEditorToolbar();});
+    ed.addEventListener('input',()=>{updateEditorWordCount();if(!ed.matches('.canvas-text-content'))scheduleStudioAutosave();});
     ed.addEventListener('keydown',handleEditorShortcuts);
     ed.addEventListener('paste',handleStudioPaste);
   });
@@ -266,42 +272,142 @@ function attachSpecial(){
   syncEditorToolbar();
 }
 
-function scheduleStudioAutosave(){
-  const work=currentCanvasState()?.w;
-  if(!work)return;
-  clearTimeout(studioAutosaveTimer);
-  studioAutosaveTimer=setTimeout(async()=>{
-    const form=document.querySelector('#workEditor');
-    if(form?.dataset.id===work.id){const fields=collectEditor();if(fields){const {id,...values}=fields;Object.assign(work,values);}}
-    const pages=workPages(work).filter(page=>!page.type||page.type==='content');
-    work.content=pages.map(page=>(page.canvas.objects||[]).filter(object=>object.type==='text').map(object=>textFromHtml(object.html)).join('\n')).join('\n\n');
-    save();
-    const label=form?.dataset.id===work.id?document.querySelector('.word-status span:last-child'):null;
-    if(hasLegacyRecovery(state.works)){if(label)label.textContent='Сохранение приостановлено: восстановите старые изображения';return;}
-    if(!isCloudAuthenticated()||!state.user?.verified){if(label)label.textContent='Сохранено на устройстве';return;}
-    if(label)label.textContent='Сохраняем в облаке…';
-    try{await persistStudioWork(work,work.evaluationStatus==='open'?'evaluation':work.publicationStatus==='published'?'published':'draft');if(label?.isConnected)label.textContent='Сохранено в облаке';}
-    catch(error){if(label?.isConnected)label.textContent=`Не сохранено в облаке: ${error.message}`;update(s=>{s.cloud.error=`Автосохранение: ${error.message}`;},{persist:false});}
-  },650);
+function showStudioStatus(work,message){
+  work.saveStatus=message;
+  const form=document.querySelector('#workEditor');
+  if(form?.dataset.id!==work.id)return;
+  const label=form.querySelector('[data-studio-save-status]');
+  if(label)label.textContent=message;
+  const recovery=form.querySelector('[data-action="recover-draft-copy"]');
+  if(recovery)recovery.hidden=!work.saveConflict;
 }
 
-function persistStudioWork(work,mode='draft'){
-  return queueStudioSave(async()=>{
-    if(work.creationType==='fragment'){
-      const fragment=await saveCloudFragment(structuredClone(work),{publish:mode==='evaluation'||work.evaluationStatus==='open'});
-      if(!fragment?.id)throw new Error('Сервер не вернул сохранённый фрагмент');
-      const oldId=work.id,newId=`fragment:${fragment.id}`;
-      update(s=>{work.fragmentCloudId=fragment.id;work.cloud=true;work.id=newId;if(s.ui.selectedStudioWorkId===oldId)s.ui.selectedStudioWorkId=newId;});
-      const form=document.querySelector('#workEditor');if(form?.dataset.id===oldId)form.dataset.id=newId;
-      return {fragment};
+function recordStudioDraft(work){
+  if(work.authorId!==state.user?.id)return false;
+  const snapshot=studioSnapshot(work);
+  const previous=work.recovery;
+  if(previous&&JSON.stringify(previous.snapshot)===JSON.stringify(snapshot))return !unprotectedDrafts.has(work.draftId);
+  const record={id:work.draftId,revision:work.draftRevision||0,snapshot,mutation:crypto.randomUUID(),
+    priorMutation:work.inFlightMutation,savedAt:Date.now(),ready:true};
+  work.recovery=record;
+  try{
+    record.storageKey=draftJournal.write(work.authorId,work.draftId,record);
+    if(previous?.storageKey&&previous.storageKey!==record.storageKey)draftJournal.clear(previous.storageKey,previous.mutation);
+    unprotectedDrafts.delete(work.draftId);
+    showStudioStatus(work,'Черновик сохранён на этом устройстве');
+    return true;
+  }catch{
+    unprotectedDrafts.add(work.draftId);
+    showStudioStatus(work,'Не удалось сохранить на устройстве. Сохраните в облако перед выходом.');
+    return false;
+  }
+}
+
+function captureStudioDraft(){
+  const form=document.querySelector('#workEditor');
+  const work=state.studioWorks.find(item=>item.id===form?.dataset.id);
+  if(!work)return null;
+  const fields=collectEditor();
+  if(fields){
+    const {id,...values}=fields;
+    Object.assign(work,values,{minutes:Math.max(1,Math.ceil(values.content.length/900))});
+    if(work.editorMode==='book'){
+      const cover=work.bookPages.find(page=>page.type==='cover');
+      work.cover=cover?.canvas?.background?.image||'/assets/home/reading-cover.png';
     }
-    const result=await saveCloudWork(structuredClone(work),{mode});
-    const oldId=work.id,newId=`cloud:${result.work.id}`;
-    update(s=>{Object.assign(work,{id:newId,cloud:true,cloudId:result.work.id,cloudVersionId:result.version.id,version:String(result.version.version_no)});if(s.ui.selectedStudioWorkId===oldId)s.ui.selectedStudioWorkId=newId;if(s.ui.selectedWorkId===oldId)s.ui.selectedWorkId=newId;for(const key of ['later','reading','completed'])s.library[key]=s.library[key].map(id=>id===oldId?newId:id);if(s.readingProgress[oldId]!=null){s.readingProgress[newId]=s.readingProgress[oldId];delete s.readingProgress[oldId];}});
-    const form=document.querySelector('#workEditor');if(form?.dataset.id===oldId)form.dataset.id=newId;
-    return result;
+  }
+  return work;
+}
+
+function scheduleStudioAutosave(work=captureStudioDraft()){
+  if(!work)return;
+  work.content=studioPlainText(work);
+  if(work.creationType==='fragment')work.evaluationText=work.content;
+  recordStudioDraft(work);
+  if(hasLegacyRecovery(work)||!work.recovery||work.saveConflict)return;
+  clearTimeout(studioTimers.get(work.draftId));
+  studioTimers.set(work.draftId,setTimeout(()=>{
+    studioTimers.delete(work.draftId);
+    if(work.recovery)void persistStudioWork(work).catch(()=>{});
+  },650));
+}
+
+function persistStudioWork(work,action='draft'){
+  clearTimeout(studioTimers.get(work.draftId));
+  studioTimers.delete(work.draftId);
+  const pending=work.recovery;
+  const snapshot=studioSnapshot(work);
+  // Retrying a draft uses the same token. Explicit actions are never replayed by autosave.
+  const mutation=action==='draft'&&pending?.ready&&JSON.stringify(pending.snapshot)===JSON.stringify(snapshot)
+    ?pending.mutation:crypto.randomUUID();
+  return queueStudioSave(async()=>{
+    if(work.authorId!==state.user?.id||state.user?.role!=='author'||!state.user.verified||!isCloudAuthenticated()){
+      throw new Error('Войдите как верифицированный автор');
+    }
+    if(action==='draft'&&pending&&work.recovery!==pending)return;
+    if(work.saveConflict)throw new Error('Сохраните правки отдельной копией');
+    if(hasLegacyRecovery(work))throw new Error('Сначала восстановите старые изображения');
+    showStudioStatus(work,'Сохраняем в облаке…');
+    work.inFlightMutation=mutation;
+    try{
+      const result=await saveCloudStudioDraft(snapshot,{id:work.draftId,revision:work.draftRevision||0,
+        mutation,action,actor:work.authorId});
+      Object.assign(work,{draftRevision:Number(result.revision),draftMutation:result.mutation_id,
+        cloudId:result.work_id,fragmentCloudId:result.fragment_id,
+        publicationStatus:result.published_version?'published':'draft',evaluationStatus:result.evaluation_open?'open':'closed'});
+      if(result.published_version)work.version=String(result.published_version);
+      if(work.recovery===pending){
+        if(pending)draftJournal.clear(pending.storageKey,pending.mutation);
+        delete work.recovery;
+        unprotectedDrafts.delete(work.draftId);
+      }else if(work.recovery){
+        const latest=work.recovery;
+        latest.revision=work.draftRevision;
+        try{latest.storageKey=draftJournal.write(work.authorId,work.draftId,latest);}
+        catch{unprotectedDrafts.add(work.draftId);}
+      }
+      showStudioStatus(work,work.recovery?'Есть новые правки на этом устройстве':'Черновик сохранён в облаке');
+      return result;
+    }catch(error){
+      const baseConflict=error.status===409||error.code==='PT409';
+      if(baseConflict)work.saveConflict=true;
+      showStudioStatus(work,baseConflict?'Конфликт версий. Сохраните правки отдельной копией.':
+        `Ошибка сохранения в облаке: ${error.message}`);
+      throw error;
+    }finally{delete work.inFlightMutation;}
   });
 }
+
+async function resolveDraftConflict(){
+  const original=captureStudioDraft();
+  if(!original?.saveConflict)return;
+  const copy=copyRecoveredDraft(original);
+  if(!recordStudioDraft(copy)){
+    unprotectedDrafts.delete(copy.draftId);
+    showFeedback('Копию не удалось сохранить на устройстве. Исходные правки оставлены в редакторе.');
+    return;
+  }
+  draftJournal.clear(original.recovery?.storageKey,original.recovery?.mutation);
+  unprotectedDrafts.delete(original.draftId);
+  state.studioWorks=state.studioWorks.filter(work=>work!==original);
+  state.studioWorks.unshift(copy);
+  state.ui.selectedStudioWorkId=copy.id;
+  await refreshCloudLiterature();
+  render();
+  scheduleStudioAutosave(copy);
+}
+
+window.addEventListener('online',()=>{
+  for(const work of state.studioWorks)if(work.recovery&&!work.saveConflict)scheduleStudioAutosave(work);
+});
+window.addEventListener('beforeunload',event=>{
+  if(unprotectedDrafts.size){event.preventDefault();event.returnValue='';}
+});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='hidden'){
+    for(const work of state.studioWorks)if(work.recovery&&!work.saveConflict&&!hasLegacyRecovery(work))void persistStudioWork(work).catch(()=>{});
+  }
+});
 
 async function restoreLegacyMedia(replacementFile=null){
   const work=currentCanvasState()?.w;if(!work)return;
@@ -309,10 +415,10 @@ async function restoreLegacyMedia(replacementFile=null){
   try{
     for(const key of replacementFile?keys.slice(0,1):keys){
       const file=replacementFile||await legacyImageFile(key),asset=await uploadStudioAsset(file);
-      replaceLegacyReferences(state.works,key,asset);
+      replaceLegacyReferences(work,key,asset);
       work.mediaLibrary??=[];if(!work.mediaLibrary.some(item=>item.storagePath===asset.storagePath))work.mediaLibrary.push(asset);
     }
-    if(!hasLegacyRecovery(state.works)){state.cloud.error=null;save();}
+    if(!hasLegacyRecovery(work)&&recordStudioDraft(work)){state.cloud.error=null;state.legacyWorks=state.legacyWorks.filter(item=>item.id!==work.id||item.authorId!==work.authorId);save();}
     render();scheduleStudioAutosave();
   }catch(error){showFeedback(`Не удалось восстановить изображение: ${error.message}`);}
 }
@@ -467,7 +573,7 @@ function makeCanvasPage(type='content',title='Без названия',author=''
 }
 function currentCanvasState(){
   const form=document.querySelector('#workEditor'); if(!form)return null;
-  const w=state.works.find(x=>x.id===form.dataset.id); if(!w)return null;
+  const w=state.studioWorks.find(x=>x.id===form.dataset.id); if(!w)return null;
   const pages=workPages(w),idx=Math.max(0,Math.min(pages.length-1,state.ui.bookPageIndex||0));
   const page=pages[idx]; if(!page)return null;
   page.canvas=page.canvas||{background:{color:page.type==='cover'?'#101d2d':'#f7f1e5',image:page.image||'',fit:'cover',position:'center'},textColor:page.type==='cover'?'#ffffff':'#191715',objects:[]};
@@ -499,7 +605,7 @@ function serializeCanvasObject(obj,old={}){
   const base={...old,id:obj.dataset.objectId,type:obj.dataset.objectType||old.type||'text',x:Number(obj.dataset.x)||0,y:Number(obj.dataset.y)||0,w:Number(obj.dataset.w)||100,h:Number(obj.dataset.h)||100,z:Number(obj.dataset.z)||1,rotation:Number(obj.dataset.rotation)||0,locked:obj.dataset.locked==='1'};
   if(base.type==='image'){
     const img=obj.querySelector('img');
-    return normalizeMediaObject({...base,width:base.w,height:base.h,zIndex:base.z,assetId:old.assetId||'',storagePath:old.storagePath||'',url:img?.getAttribute('src')||old.url||old.src||'',alt:img?.getAttribute('alt')||old.alt||'',caption:obj.dataset.caption||'',layoutMode:obj.dataset.layoutMode||old.layoutMode||'free',wrapMode:obj.dataset.wrapMode||old.wrapMode||'around',fit:obj.dataset.fit||old.fit||'cover',radius:Number(obj.dataset.radius)||0,opacity:obj.dataset.opacity==null?(old.opacity??1):Number(obj.dataset.opacity),gap:Number(obj.dataset.gap??14)},obj.closest('.page-composition')?.dataset.pageId||'');
+    return normalizeMediaObject({...base,width:base.w,height:base.h,zIndex:base.z,assetId:old.assetId||'',storagePath:old.storagePath||'',url:old.url||old.src||img?.getAttribute('src')||'',alt:img?.getAttribute('alt')||old.alt||'',caption:obj.dataset.caption||'',layoutMode:obj.dataset.layoutMode||old.layoutMode||'free',wrapMode:obj.dataset.wrapMode||old.wrapMode||'around',fit:obj.dataset.fit||old.fit||'cover',radius:Number(obj.dataset.radius)||0,opacity:obj.dataset.opacity==null?(old.opacity??1):Number(obj.dataset.opacity),gap:Number(obj.dataset.gap??14)},obj.closest('.page-composition')?.dataset.pageId||'');
   }
   const content=obj.querySelector('.canvas-text-content');
   return {...base,html:content?cleanCanvasTextHtml(content):(old.html||'<p><br></p>'),flow:obj.dataset.flow!=='0',role:obj.dataset.role||old.role||'',style:{...(old.style||{}),fontFamily:obj.dataset.fontFamily||old.style?.fontFamily||'Georgia',fontSize:Number(obj.dataset.fontSize)||old.style?.fontSize||18,lineHeight:Number(obj.dataset.lineHeight)||old.style?.lineHeight||1.55,color:obj.dataset.baseColor||old.style?.color||null,align:obj.dataset.align||old.style?.align||'left',background:obj.dataset.bg||old.style?.background||'transparent',padding:Number(obj.dataset.padding)||old.style?.padding||6}};
@@ -606,14 +712,37 @@ function attachCanvasInteractions(){
   const wanted=state.ui.canvasSelectedObjectId;const target=wanted?canvas.querySelector(`[data-object-id="${CSS.escape(wanted)}"]`):null;if(target)selectCanvasObject(target);
   if(!document.body.dataset.canvasKeysBound){document.body.dataset.canvasKeysBound='1';document.addEventListener('keydown',e=>{const obj=selectedCanvasObject;if(!obj||!document.body.contains(obj))return;const inText=e.target.closest?.('.canvas-text-content,input,textarea,select');if(inText)return;if((e.key==='Delete'||e.key==='Backspace')){e.preventDefault();deleteSelectedCanvasObject();return;}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){e.preventDefault();duplicateSelectedCanvasObject();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)&&obj.dataset.locked!=='1'){e.preventDefault();editorRoot.begin('keyboard move');if(obj.dataset.objectType==='image')obj.dataset.layoutMode='free';const step=e.shiftKey?10:1;let x=Number(obj.dataset.x)||0,y=Number(obj.dataset.y)||0,w=Number(obj.dataset.w)||100,h=Number(obj.dataset.h)||100;if(e.key==='ArrowLeft')x-=step;if(e.key==='ArrowRight')x+=step;if(e.key==='ArrowUp')y-=step;if(e.key==='ArrowDown')y+=step;obj.dataset.x=String(clampCanvas(x,0,PAGE_CANVAS_W-w));obj.dataset.y=String(clampCanvas(y,0,PAGE_CANVAS_H-h));applyCanvasObjectGeometry(obj);syncCanvasDomToState();editorRoot.commit();scheduleStudioAutosave();attachCanvasWrapProxies();}if(e.key==='Escape')selectCanvasObject(null);});}
 }
+async function placeUploadedImage(file,x,y){
+  const context=currentCanvasState();
+  if(!context)return;
+  const {w:work,page}=context;
+  const asset=await uploadStudioAsset(file);
+  if(state.user?.id!==work.authorId||!state.studioWorks.includes(work))return;
+  (work.mediaLibrary??=[]).push(asset);
+  const current=currentCanvasState();
+  if(current?.w===work&&current.page.id===page.id){
+    addCanvasImageObject(asset.url,file.name||'Изображение',x,y,asset);
+  }else{
+    scheduleStudioAutosave(work);
+  }
+}
+
 async function handleCanvasImageDrop(e){
-  const canvas=e.currentTarget;canvas.classList.remove('is-file-over');const file=[...e.dataTransfer?.files||[]].find(f=>f.type?.startsWith('image/'));if(!file)return;e.preventDefault();
-  if(file.size>12_000_000){showFeedback('Изображение слишком большое. Максимум 12 МБ.');return;}
-  try{const pt=canvasPointerToUnits(canvas,e.clientX,e.clientY),asset=await uploadStudioAsset(file);const ctx=currentCanvasState();if(ctx){ctx.w.mediaLibrary??=[];ctx.w.mediaLibrary.push(asset);}addCanvasImageObject(asset.url,file.name,pt.x-140,pt.y-110,asset);}catch(err){showFeedback(`Не удалось обработать изображение: ${err.message}`);}
+  const canvas=e.currentTarget;
+  canvas.classList.remove('is-file-over');
+  const file=[...e.dataTransfer?.files||[]].find(item=>item.type?.startsWith('image/'));
+  if(!file)return;
+  e.preventDefault();
+  const point=canvasPointerToUnits(canvas,e.clientX,e.clientY);
+  try{await placeUploadedImage(file,point.x-140,point.y-110);}
+  catch(error){showFeedback(`Не удалось загрузить изображение: ${error.message}`);}
 }
 async function handleCanvasImagePaste(e){
-  const file=[...e.clipboardData?.files||[]].find(f=>f.type?.startsWith('image/'));if(!file)return;e.preventDefault();
-  try{const asset=await uploadStudioAsset(file),ctx=currentCanvasState();if(ctx){ctx.w.mediaLibrary??=[];ctx.w.mediaLibrary.push(asset);}addCanvasImageObject(asset.url,file.name||'Вставленное изображение',240,250,asset);}catch(err){showFeedback(`Не удалось вставить изображение: ${err.message}`);}
+  const file=[...e.clipboardData?.files||[]].find(item=>item.type?.startsWith('image/'));
+  if(!file)return;
+  e.preventDefault();
+  try{await placeUploadedImage(file,240,250);}
+  catch(error){showFeedback(`Не удалось вставить изображение: ${error.message}`);}
 }
 function addCanvasTextObject(kind='text',x=100,y=120){
   const ctx=currentCanvasState();if(!ctx)return;syncCanvasDomToState();editorRoot.begin('create text');const id=`text-${Date.now()}-${Math.random().toString(36).slice(2,6)}`,note=kind==='note';const z=Math.max(0,...ctx.canvas.objects.map(o=>Number(o.z)||0))+1;ctx.canvas.objects.push({id,type:'text',x:clampCanvas(x,0,PAGE_CANVAS_W-260),y:clampCanvas(y,0,PAGE_CANVAS_H-120),w:note?300:360,h:note?180:150,z,rotation:0,html:note?'<p>Новая заметка</p>':'<p>Введите текст…</p>',flow:!note,locked:false,style:{fontFamily:'Georgia',fontSize:note?20:18,lineHeight:1.45,color:note?'#34230f':null,align:'left',background:note?'#fff1a8':'transparent',padding:note?18:8}});update(s=>s.ui.canvasSelectedObjectId=id,{persist:false});editorRoot.commit();save();render();requestAnimationFrame(()=>{const el=document.querySelector(`[data-object-id="${CSS.escape(id)}"] .canvas-text-content`);if(el){el.focus();const sel=getSelection();sel?.selectAllChildren(el);}});
@@ -650,7 +779,7 @@ function setCanvasObjectProperty(prop,value,live=false){
   syncCanvasDomToState();editorRoot.commit();if(live)scheduleStudioAutosave();else save();
 }
 function applyCanvasBackgroundDom(){
-  const ctx=currentCanvasState(),canvas=document.querySelector('#freePageCanvas');if(!ctx||!canvas)return;const bg=ctx.canvas.background||{};canvas.dataset.bgColor=bg.color||'#f7f1e5';canvas.dataset.bgImage=bg.image||'';canvas.dataset.bgFit=bg.fit||'cover';canvas.dataset.textColor=ctx.canvas.textColor||'#191715';canvas.style.backgroundColor=bg.color||'#f7f1e5';let im=canvas.querySelector(':scope > .page-background-image');if(bg.image){if(!im){im=document.createElement('img');im.className='page-background-image';im.alt='';im.draggable=false;canvas.prepend(im);}im.src=bg.image;im.style.objectFit=bg.fit||'cover';}else im?.remove();canvas.querySelectorAll('.canvas-text-object').forEach(o=>{const content=o.querySelector('.canvas-text-content');if(content&&!o.dataset.baseColor)content.style.color=ctx.canvas.textColor||'#191715';});
+  const ctx=currentCanvasState(),canvas=document.querySelector('#freePageCanvas');if(!ctx||!canvas)return;const bg=ctx.canvas.background||{};canvas.dataset.bgColor=bg.color||'#f7f1e5';canvas.dataset.bgImage=bg.image||'';canvas.dataset.bgFit=bg.fit||'cover';canvas.dataset.textColor=ctx.canvas.textColor||'#191715';canvas.style.backgroundColor=bg.color||'#f7f1e5';let im=canvas.querySelector(':scope > .page-background-image');if(bg.image){if(!im){im=document.createElement('img');im.className='page-background-image';im.alt='';im.draggable=false;canvas.prepend(im);}const path=workAssetPath(bg.image);if(path){if(im.dataset.workAsset!==path)im.removeAttribute('src');im.dataset.workAsset=path;}else{delete im.dataset.workAsset;im.src=bg.image;}im.style.objectFit=bg.fit||'cover';workImages.attach(canvas);}else im?.remove();canvas.querySelectorAll('.canvas-text-object').forEach(o=>{const content=o.querySelector('.canvas-text-content');if(content&&!o.dataset.baseColor)content.style.color=ctx.canvas.textColor||'#191715';});
 }
 function setPageBackgroundColor(color){const ctx=currentCanvasState();if(!ctx)return;editorRoot.begin('background color');ctx.canvas.background.color=String(color);editorRoot.commit();applyCanvasBackgroundDom();scheduleStudioAutosave();}
 function setPageTextColor(color){const ctx=currentCanvasState();if(!ctx)return;editorRoot.begin('text color');ctx.canvas.textColor=String(color);editorRoot.commit();applyCanvasBackgroundDom();scheduleStudioAutosave();}
@@ -748,12 +877,12 @@ function syncEditorToolbar(){
 }
 function syncCurrentBookPage(){
   const form=document.querySelector('#workEditor'); if(!form)return;
-  const id=form.dataset.id; const w=state.works.find(x=>x.id===id); if(!w)return;
+  const id=form.dataset.id; const w=state.studioWorks.find(x=>x.id===id); if(!w)return;
   syncCanvasDomToState();
 }
 function syncDocumentPages(){
   const form=document.querySelector('#workEditor'); if(!form)return;
-  const id=form.dataset.id; const w=state.works.find(x=>x.id===id); if(!w||w.editorMode==='book')return;
+  const id=form.dataset.id; const w=state.studioWorks.find(x=>x.id===id); if(!w||w.editorMode==='book')return;
   if(document.querySelector('#freePageCanvas')){syncCanvasDomToState();return;}
   const editors=[...document.querySelectorAll('.doc-page-editor')];
   if(editors.length)w.documentPages=editors.map((el,i)=>normalizePageMedia({id:w.documentPages?.[i]?.id||`doc-${Date.now()}-${i}`,html:cleanEditorHtml(el)}));
@@ -763,10 +892,10 @@ function textFromHtml(html){const d=document.createElement('div');d.innerHTML=ht
 function insertMedia(src,name){
   if(document.querySelector('#freePageCanvas')){const asset=currentCanvasState()?.w.mediaLibrary?.find(item=>(item.url||item.src)===src)||{};addCanvasImageObject(src,name,220,220,asset);return;}
   const form=document.querySelector('#workEditor'); if(!form)return;
-  const w=state.works.find(x=>x.id===form.dataset.id); if(!w)return;
+  const w=state.studioWorks.find(x=>x.id===form.dataset.id); if(!w)return;
   const pageType=document.querySelector('.book-stage')?.dataset.pageType;
   if(w.editorMode==='book'&&pageType==='cover'){
-    syncCurrentBookPage(); update(s=>{const p=s.works.find(x=>x.id===w.id)?.bookPages?.[s.ui.bookPageIndex||0];if(p)p.image=src;});render();return;
+    syncCurrentBookPage(); update(s=>{const p=s.studioWorks.find(x=>x.id===w.id)?.bookPages?.[s.ui.bookPageIndex||0];if(p)p.image=src;});render();return;
   }
   const ed=restoreEditorSelection(); if(!ed){notify('Поставьте курсор в текст и повторите');return;}
   const figure=document.createElement('figure');figure.className='embedded-media wrap-block';figure.contentEditable='false';figure.dataset.gap='18';figure.style.cssText='width:55%;max-width:55%;--media-gap:18px';
@@ -785,30 +914,26 @@ function setMediaWrap(wrap){
   else if(wrap==='wrap-block' && parseFloat(selectedMediaFigure.style.width||'0')>=95){selectedMediaFigure.style.width='65%';selectedMediaFigure.style.maxWidth='65%';}
   updateMediaControls();syncStudioEditor();save();
 }
-async function handleMediaUpload(e){
-  const file=e.target.files?.[0]; if(!file)return;
+async function handleMediaUpload(event){
+  const file=event.target.files?.[0];
+  if(!file)return;
   syncStudioEditor();
-  if(file.size>12_000_000){showFeedback('Изображение слишком большое. Максимум 12 МБ.');e.target.value='';return;}
-  const form=document.querySelector('#workEditor'); const id=form?.dataset.id; if(!id)return;
-  try{
-    const asset=await uploadStudioAsset(file);
-    const src=asset.url;
-    update(s=>{const w=s.works.find(x=>x.id===id);if(w)(w.mediaLibrary??=[]).push(asset);},{persist:true});
-    addCanvasImageObject(src,file.name,220,220,asset);
-  }catch(err){showFeedback(`Не удалось обработать изображение: ${err.message}`);}finally{e.target.value='';}
+  try{await placeUploadedImage(file,220,220);}
+  catch(error){showFeedback(`Не удалось загрузить изображение: ${error.message}`);}
+  finally{event.target.value='';}
 }
 async function uploadStudioAsset(file){
-  const workId=currentCanvasState()?.w?.cloudId||currentCanvasState()?.w?.id||'draft';
+  const workId=currentCanvasState()?.w?.draftId||'draft';
   if(!isCloudAuthenticated())throw new Error('Для загрузки изображения нужна активная облачная сессия');
   return workAssets.uploadImage(file,{workId:String(workId).replace(/^cloud:/,'')});
 }
 
 function startCreateProject(type,mode){
-  const id='w-'+Date.now();
+  const id=crypto.randomUUID();
   update(s=>{
-    const blank={id,authorId:s.user.id,author:s.user.name,title:'Без названия',kind:type==='fragment'?'Фрагмент':'Роман',genres:[],summary:'',cover:'/assets/home/reading-cover.png',version:'0.1',rating:0,ratingsCount:0,authorActivity:20,createdAt:new Date().toISOString(),minutes:2,publicationStatus:'draft',evaluationStatus:'closed',status:'draft',targetType:'Фрагмент',evaluationTarget:'Фрагмент',evaluationText:'',feedbackWanted:[],content:'',creationType:type,writingStatus:type==='draft'?'draft':'writing',editorMode:mode,documentPages:[{id:'doc-'+Date.now(),html:'<p><br></p>'}],bookPages:[makeCanvasPage('cover','Без названия',s.user.name),makeCanvasPage('title','Без названия',s.user.name),makeCanvasPage('content','Без названия',s.user.name)],mediaLibrary:[]};
-    s.works.unshift(blank);s.ui.selectedStudioWorkId=id;s.ui.createDraftType=null;s.ui.bookPageIndex=0;s.ui.bookViewMode=false;s.ui.bookSpreadIndex=0;s.ui.page='create';
-  }); render();
+    const blank={id,draftId:id,draftRevision:0,authorId:s.user.id,author:s.user.name,title:'Без названия',kind:type==='fragment'?'Фрагмент':'Роман',genres:[],summary:'',cover:'/assets/home/reading-cover.png',version:'0.1',rating:0,ratingsCount:0,authorActivity:20,createdAt:new Date().toISOString(),minutes:2,publicationStatus:'draft',evaluationStatus:'closed',status:'draft',targetType:'Фрагмент',evaluationTarget:'Фрагмент',evaluationText:'',feedbackWanted:[],content:'',creationType:type,writingStatus:type==='draft'?'draft':'writing',editorMode:mode,documentPages:[{id:'doc-'+Date.now(),html:'<p><br></p>'}],bookPages:[makeCanvasPage('cover','Без названия',s.user.name),makeCanvasPage('title','Без названия',s.user.name),makeCanvasPage('content','Без названия',s.user.name)],mediaLibrary:[]};
+    s.studioWorks.unshift(blank);s.ui.selectedStudioWorkId=id;s.ui.createDraftType=null;s.ui.bookPageIndex=0;s.ui.bookViewMode=false;s.ui.bookSpreadIndex=0;s.ui.page='create';
+  }); render();scheduleStudioAutosave();
 }
 function cleanIdentifier(method,value){
   const raw=String(value||'').trim();
@@ -894,9 +1019,7 @@ async function handleOtpVerify(e){
     if(!auth?.access_token||!auth?.user)throw new Error('Supabase не вернул активную сессию');
     const fallback=otpPending.registration||{};
     let profile=await waitForProfile();
-    // Этот Supabase-проект используется и другими частями Fraktum. Если email/телефон
-    // уже существовал в auth.users раньше, триггер INSERT не создаст lit_profiles повторно.
-    // В таком случае завершаем именно регистрацию литературного профиля после успешного OTP.
+    // Создаём литературный профиль после подтверждения OTP, если его ещё нет.
     if(!profile && otpPending.mode==='register'){
       profile=await createMyProfile({
         username:fallback.username,
@@ -930,19 +1053,60 @@ async function refreshIdentityData(user){
   const [catalogs,details]=await Promise.all([fetchDiscoveryCatalogs(),fetchMyProfileDetails()]);mergeProfileDetails(user,details,catalogs);update(s=>{s.catalogs=catalogs;s.user=user;},{persist:true});
 }
 
+function restoreStudioDrafts(remote=[]){
+  const actor=state.user?.id;
+  if(!actor)return;
+  const journal=draftJournal.read(actor);
+  for(const entry of journal)if(remote.some(work=>work.draftId===entry.id&&work.draftMutation===entry.mutation))draftJournal.clear(entry.storageKey,entry.mutation);
+  const current=state.studioWorks.filter(work=>work.authorId===actor);
+  const normalized=remote.map(normalizeWork);
+  const known=new Set([...journal.map(entry=>entry.snapshot.id),...current.map(work=>work.id)]);
+  const legacy=state.legacyWorks.filter(work=>work.authorId===actor&&!known.has(work.id));
+  for(const item of legacy){
+    const target=normalized.find(work=>work.id===item.id);
+    const work=structuredClone({...item,draftRevision:0,draftId:draftIdentity(item)});
+    if(target){
+      if(target.draftRevision===0&&!hasLegacyRecovery(item)
+        &&item.title===target.title&&item.content===target.content
+        &&JSON.stringify(item.documentPages)===JSON.stringify(target.documentPages)
+        &&JSON.stringify(item.bookPages)===JSON.stringify(target.bookPages))continue;
+      if(!item.cloud&&!item.cloudId&&!item.fragmentCloudId)continue;
+      work.draftId=crypto.randomUUID();work.id=work.draftId;work.cloudId=null;work.fragmentCloudId=null;
+      work.title=`${work.title} — восстановленная копия`;work.publicationStatus='draft';work.evaluationStatus='closed';
+    }
+    recordStudioDraft(work);
+    current.push(work);
+  }
+  const recovered=recoverStudioDrafts(normalized,current,journal);
+  const active=document.querySelector('#workEditor');
+  for(const work of current){
+    const index=recovered.findIndex(item=>item.draftId===work.draftId);
+    if(index>=0&&(work.recovery||work.inFlightMutation||active?.dataset.id===work.id))recovered[index]=work;
+  }
+  state.studioWorks=recovered.sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+  // Preserve the original legacy snapshot when it still contains recoverable media.
+  if(!hasLegacyRecovery(state.legacyWorks)){
+    state.legacyWorks=state.legacyWorks.filter(work=>work.authorId!==actor||!legacy.includes(work)||
+      recovered.some(item=>item.id===work.id&&unprotectedDrafts.has(item.draftId)));
+    save();
+  }
+}
+
+let literatureRefresh=0;
 async function refreshCloudLiterature(){
   if(!isCloudAuthenticated())return;
+  const actor=getSession()?.user?.id, request=++literatureRefresh;
   try{
     const data=await fetchCloudLiterature();
-    update(s=>{
-      const localWorks=(s.works||[]).filter(w=>!w.cloud);
-      const localReviews=(s.reviews||[]).filter(r=>!r.cloud);
-      s.works=[...localWorks,...(data.works||[])];
-      s.reviews=[...localReviews,...(data.reviews||[])];
-      if(s.ui.selectedWorkId&&!s.works.some(w=>w.id===s.ui.selectedWorkId))s.ui.selectedWorkId=null;
-      if(s.ui.selectedStudioWorkId&&!s.works.some(w=>w.id===s.ui.selectedStudioWorkId))s.ui.selectedStudioWorkId=null;
-    },{persist:false});
-  }catch(err){reportSyncIssue('literature sync',err);}
+    if(getSession()?.user?.id!==actor||request!==literatureRefresh)return;
+    state.works=data.works.map(normalizeWork);
+    state.reviews=data.reviews;
+    restoreStudioDrafts(data.drafts);
+  }catch(err){
+    if(getSession()?.user?.id===actor&&request===literatureRefresh){
+      restoreStudioDrafts();reportSyncIssue('Не удалось обновить произведения',err);
+    }
+  }
 }
 
 async function refreshNotifications(renderIfChanged=false){
@@ -972,15 +1136,15 @@ function reportDialog(targetType,targetId){
 }
 function publishChecklistDialog(){
   const x=collectEditor();if(!x)return;
-  const w=state.works.find(z=>z.id===x.id);if(!w)return;
+  const w=state.studioWorks.find(z=>z.id===x.id);if(!w)return;
   const checks=[['Название',!!x.title],['Описание',x.summary.length>=20],['Жанр',x.genres.length>0],['Текст',x.content.trim().length>=100],['Обложка',!!(w.cover&& !w.cover.includes('reading-cover'))]];
-  const ready=checks.filter(c=>c[1]).length;
-  openModal(`<div class="publish-checklist"><span class="eyebrow">Публикация</span><h2>${esc(x.title||'Без названия')}</h2><p>Проверьте карточку произведения перед отправкой в раздел «Читать».</p><div class="publish-checks">${checks.map(([label,ok])=>`<div class="${ok?'ok':'warn'}"><b>${ok?'✓':'!'} ${label}</b><span>${ok?'готово':label==='Обложка'?'можно опубликовать и добавить позже':'нужно заполнить'}</span></div>`).join('')}</div><div class="modal-actions"><button data-action="close-modal">Вернуться</button><button data-action="preview-work">Предпросмотр</button><button class="primary" data-action="confirm-publish-work" ${ready<4?'disabled':''}>${w.publicationStatus==='published'?'Обновить публикацию':'Опубликовать'}</button></div></div>`,'wide');
+  const ready=checks.slice(0,-1).every(([,valid])=>valid);
+  openModal(`<div class="publish-checklist"><span class="eyebrow">Публикация</span><h2>${esc(x.title||'Без названия')}</h2><p>Проверьте карточку произведения перед отправкой в раздел «Читать».</p><div class="publish-checks">${checks.map(([label,ok])=>`<div class="${ok?'ok':'warn'}"><b>${ok?'✓':'!'} ${label}</b><span>${ok?'готово':label==='Обложка'?'можно опубликовать и добавить позже':'нужно заполнить'}</span></div>`).join('')}</div><div class="modal-actions"><button data-action="close-modal">Вернуться</button><button data-action="preview-work">Предпросмотр</button><button class="primary" data-action="confirm-publish-work" ${ready?'':'disabled'}>${w.publicationStatus==='published'?'Обновить публикацию':'Опубликовать'}</button></div></div>`,'wide');
 }
 function previewCurrentWork(){
   const x=collectEditor();if(!x)return;
-  const w=state.works.find(z=>z.id===x.id);if(!w)return;
-  openModal(`<div class="publish-preview"><span class="eyebrow">Предпросмотр карточки</span><div class="preview-work-card"><img src="${esc(w.cover||'/assets/home/reading-cover.png')}" alt=""><div><h2>${esc(x.title||'Без названия')}</h2><p class="muted">${esc(state.user.name)} · ${esc(x.kind)}</p><div>${x.genres.map(g=>`<span class="pill">${esc(g)}</span>`).join('')}</div><p>${esc(x.summary||'Описание ещё не добавлено.')}</p><small>${x.content.trim()?x.content.trim().split(/\s+/).length:0} слов · ~${Math.max(1,Math.ceil(x.content.length/900))} мин</small></div></div><div class="modal-actions"><button data-action="close-modal">Закрыть</button></div></div>`,'wide');
+  const w=state.studioWorks.find(z=>z.id===x.id);if(!w)return;
+  openModal(`<div class="publish-preview"><span class="eyebrow">Предпросмотр карточки</span><div class="preview-work-card"><img ${workImageAttributes(w.cover,{fallback:'/assets/home/reading-cover.png'})} alt=""><div><h2>${esc(x.title||'Без названия')}</h2><p class="muted">${esc(state.user.name)} · ${esc(x.kind)}</p><div>${x.genres.map(g=>`<span class="pill">${esc(g)}</span>`).join('')}</div><p>${esc(x.summary||'Описание ещё не добавлено.')}</p><small>${x.content.trim()?x.content.trim().split(/\s+/).length:0} слов · ~${Math.max(1,Math.ceil(x.content.length/900))} мин</small></div></div><div class="modal-actions"><button data-action="close-modal">Закрыть</button></div></div>`,'wide');
 }
 async function refreshCloudChats(){if(isCloudAuthenticated())await chat.refresh();}
 function startCloudPolling(){
@@ -1080,7 +1244,7 @@ window.addEventListener('pagehide',()=>{if(activeRtc)activeRtc.end({notifyPeer:f
 
 function animateBookTurn({reader=false,direction=1}){
   if(bookFlipLocked)return;
-  const w=state.works.find(x=>x.id===state.ui.selectedWorkId)||state.works.find(x=>x.id===document.querySelector('#workEditor')?.dataset.id);if(!w)return;
+  const w=reader?state.works.find(x=>x.id===state.ui.selectedWorkId):currentCanvasState()?.w;if(!w)return;
   const pages=w.bookPages||[];const field=reader?'readerBookIndex':'bookSpreadIndex';const current=Math.max(0,Number(state.ui[field]||0));
   const singlePage=window.matchMedia?.('(max-width:820px)')?.matches;
   let next;if(singlePage)next=current+(direction>0?1:-1);else if(direction>0)next=current===0?1:current+2;else next=current<=1?0:current-2;next=Math.max(0,Math.min(pages.length-1,next));if(next===current)return;
@@ -1098,7 +1262,7 @@ function captureSelection(){
 
 function searchGlobal(q){
   q=(q||'').trim().toLowerCase(); if(!q)return;
-  const w=state.works.find(x=>x.title.toLowerCase().includes(q)||x.author.toLowerCase().includes(q));
+  const w=state.works.find(x=>x.publicationStatus==='published'&&(x.title.toLowerCase().includes(q)||x.author.toLowerCase().includes(q)));
   if(w){update(s=>{s.ui.selectedWorkId=w.id;s.ui.page=w.publicationStatus==='published'?'work':'home';},{persist:false});render();return;}
   notify('Ничего не найдено');
 }
@@ -1119,14 +1283,14 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='cancel-otp'){otpPending=null;render();return;}
   if(action==='resend-otp'){return resendOtp();}
   if(action==='cloud-login'){forceAuthScreen=true;loginMode=true;signupRole=null;otpPending=null;render();return;}
-  if(action==='launch-game'){try{await openFraktumGame();notify('FRAKTUM TCG открыт с вашим единым аккаунтом');}catch(error){notify(error instanceof Error?error.message:String(error));}return;}
-  if(action==='cloud-logout'){stopCloudPolling();if(activeRtc)await finishLocalCall(false);try{await signOut();}finally{update(s=>{s.user=null;s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});loginMode=true;forceAuthScreen=false;render();}return;}
+  if(action==='cloud-logout'){const current=captureStudioDraft();if(current?.recovery)recordStudioDraft(current);for(const timer of studioTimers.values())clearTimeout(timer);studioTimers.clear();stopCloudPolling();if(activeRtc)await finishLocalCall(false);try{await signOut();}finally{update(s=>{s.user=null;s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});workImages.setActor(null);loginMode=true;forceAuthScreen=false;render();}return;}
   if(action==='back-onboarding'){signupRole=null;otpPending=null;render();return;}
   if(action==='navigate'){if(el.dataset.page==='admin')await refreshAdminData(false);if(el.dataset.page==='feedback')await refreshAuthorFeedback();return go(el.dataset.page);}
   if(action==='toggle-sidebar'){const open=!state.ui.sidebarOpen;update(s=>s.ui.sidebarOpen=open,{persist:false});app.querySelector('.app-shell')?.classList.toggle('sidebar-is-open',open);app.querySelector('.sidebar')?.classList.toggle('open',open);app.querySelector('.sidebar-backdrop')?.classList.toggle('show',open);return;}
   if(action==='start-evaluation') return startEvaluation();
   if(action==='evaluation-session-dialog') return evaluationSessionDialog();
   if(action==='evaluation-catalog') return openEvaluationCatalog();
+  if(action==='evaluation-catalog-more') return openEvaluationCatalog({more:true});
   if(action==='evaluation-mode-home'){update(s=>{s.ui.evaluationMode=null;s.evaluationSession=null;},{persist:false});render();return;}
   if(action==='evaluation-catalog-open') return openCatalogEvaluation(el.dataset.version);
   if(action==='evaluation-session-next') return advanceEvaluationSession();
@@ -1145,7 +1309,6 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='delete-annotation') return deleteAnnotation(el.dataset.work,el.dataset.scope||'evaluation',Number(el.dataset.index));
   if(action==='open-review') return reviewDialog(el.dataset.id,el.dataset.mode||'full');
   if(action==='react-review') return reactReview(el.dataset.id,el.dataset.kind);
-  if(action==='reply-review') return replyReviewDialog(el.dataset.id);
   if(action==='report-review') return reportDialog('review',el.dataset.id);
   if(action==='feedback-work'){update(s=>s.ui.feedbackWorkId=el.dataset.id,{persist:false});render();return;}
   if(action==='profile-tab'){update(s=>s.ui.profileTab=el.dataset.tab,{persist:false});render();return;}
@@ -1195,24 +1358,22 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='delete-media'){if(selectedMediaFigure){selectedMediaFigure.remove();selectedMediaFigure=null;syncStudioEditor();save();updateEditorWordCount();}else notify('Сначала нажмите на картинку в тексте');return;}
   if(action==='book-page-select'){syncCurrentBookPage();const idx=Number(el.dataset.index)||0;update(s=>{s.ui.bookPageIndex=idx;s.ui.canvasSelectedObjectId=null;if(s.ui.bookViewMode)s.ui.bookSpreadIndex=idx===0?0:(idx%2===1?idx:idx-1);},{persist:false});render();return;}
   if(action==='book-page-prev'){syncCurrentBookPage();update(s=>{s.ui.bookPageIndex=Math.max(0,(s.ui.bookPageIndex||0)-1);s.ui.canvasSelectedObjectId=null;},{persist:false});render();return;}
-  if(action==='book-page-next'){syncCurrentBookPage();const w=state.works.find(x=>x.id===document.querySelector('#workEditor')?.dataset.id);update(s=>{s.ui.bookPageIndex=Math.min(Math.max(0,(w?workPages(w).length:1)-1),(s.ui.bookPageIndex||0)+1);s.ui.canvasSelectedObjectId=null;},{persist:false});render();return;}
-  if(action==='add-book-page'){syncCurrentBookPage();const id=document.querySelector('#workEditor')?.dataset.id;update(s=>{const w=s.works.find(x=>x.id===id);if(w){const page=makeCanvasPage('content',w.title,w.author||s.user?.name||'');page.label=`Страница ${Math.max(1,w.bookPages.length-1)}`;w.bookPages.push(page);s.ui.bookPageIndex=w.bookPages.length-1;s.ui.bookViewMode=false;s.ui.canvasSelectedObjectId=null;}});render();return;}
-  if(action==='delete-book-page'){syncCurrentBookPage();const id=document.querySelector('#workEditor')?.dataset.id;const idx=Number(el.dataset.index);update(s=>{const w=s.works.find(x=>x.id===id);if(!w||!w.bookPages?.[idx]||w.bookPages[idx].type!=='content')return;w.bookPages.splice(idx,1);s.ui.bookPageIndex=Math.max(0,Math.min(idx-1,w.bookPages.length-1));s.ui.bookSpreadIndex=Math.max(0,Math.min(s.ui.bookSpreadIndex||0,w.bookPages.length-1));});render();return;}
-  if(action==='add-document-page'){syncDocumentPages();const id=document.querySelector('#workEditor')?.dataset.id;update(s=>{const w=s.works.find(x=>x.id===id);if(w){w.documentPages.push(normalizePageMedia({id:'doc-'+crypto.randomUUID(),html:'<p><br></p>'}));s.ui.bookPageIndex=w.documentPages.length-1;s.ui.canvasSelectedObjectId=null;}});render();return;}
-  if(action==='studio-select'){syncStudioEditor();update(s=>{s.ui.selectedStudioWorkId=el.dataset.id;s.ui.page='create';s.ui.bookPageIndex=0;s.ui.bookViewMode=false;s.ui.bookSpreadIndex=0;s.ui.canvasSelectedObjectId=null;},{persist:false});render();return;}
+  if(action==='book-page-next'){syncCurrentBookPage();const w=state.studioWorks.find(x=>x.id===document.querySelector('#workEditor')?.dataset.id);update(s=>{s.ui.bookPageIndex=Math.min(Math.max(0,(w?workPages(w).length:1)-1),(s.ui.bookPageIndex||0)+1);s.ui.canvasSelectedObjectId=null;},{persist:false});render();return;}
+  if(action==='add-book-page'){syncCurrentBookPage();const id=document.querySelector('#workEditor')?.dataset.id;update(s=>{const w=s.studioWorks.find(x=>x.id===id);if(w){const page=makeCanvasPage('content',w.title,w.author||s.user?.name||'');page.label=`Страница ${Math.max(1,w.bookPages.length-1)}`;w.bookPages.push(page);s.ui.bookPageIndex=w.bookPages.length-1;s.ui.bookViewMode=false;s.ui.canvasSelectedObjectId=null;}});render();scheduleStudioAutosave();return;}
+  if(action==='delete-book-page'){syncCurrentBookPage();const id=document.querySelector('#workEditor')?.dataset.id;const idx=Number(el.dataset.index);update(s=>{const w=s.studioWorks.find(x=>x.id===id);if(!w||!w.bookPages?.[idx]||w.bookPages[idx].type!=='content')return;w.bookPages.splice(idx,1);s.ui.bookPageIndex=Math.max(0,Math.min(idx-1,w.bookPages.length-1));s.ui.bookSpreadIndex=Math.max(0,Math.min(s.ui.bookSpreadIndex||0,w.bookPages.length-1));});render();scheduleStudioAutosave();return;}
+  if(action==='add-document-page'){syncDocumentPages();const id=document.querySelector('#workEditor')?.dataset.id;update(s=>{const w=s.studioWorks.find(x=>x.id===id);if(w){w.documentPages.push(normalizePageMedia({id:'doc-'+crypto.randomUUID(),html:'<p><br></p>'}));s.ui.bookPageIndex=w.documentPages.length-1;s.ui.canvasSelectedObjectId=null;}});render();scheduleStudioAutosave();return;}
+  if(action==='studio-select'){syncStudioEditor();update(s=>{s.ui.selectedStudioWorkId=el.dataset.id;s.ui.page='create';s.ui.bookPageIndex=0;s.ui.bookViewMode=false;s.ui.bookSpreadIndex=0;s.ui.canvasSelectedObjectId=null;},{persist:false});render();const selected=state.studioWorks.find(work=>work.id===el.dataset.id);if(selected?.recovery&&!selected.saveConflict)scheduleStudioAutosave(selected);return;}
   if(action==='save-work') return saveWork('draft');
   if(action==='publish-work') return saveWork('published');
   if(action==='open-publish-checklist') return publishChecklistDialog();
   if(action==='confirm-publish-work'){closeModal();return saveWork('published');}
   if(action==='preview-work') return previewCurrentWork();
-  if(action==='publish-evaluation') return saveWork('evaluation');
+  if(action==='publish-evaluation') return publishEvaluationDialog();
   if(action==='close-evaluation') return closeEvaluation();
-  if(action==='new-version') return newVersion();
+  if(action==='recover-draft-copy') return resolveDraftConflict();
   if(action==='evaluate-next'){closeModal();return startEvaluation();}
   if(action==='save-notes') return saveNotes();
-  if(action==='join-community') return joinCommunity(el.dataset.id);
   if(action==='open-community'){update(s=>{s.ui.selectedCommunityId=el.dataset.id;s.ui.page='community';},{persist:false});render();return;}
-  if(action==='create-community') return communityDialog();
   if(action==='analytics'){update(s=>{s.ui.selectedWorkId=el.dataset.id;s.ui.page='analytics';},{persist:false});render();return;}
   if(action==='generate-summary') return generateSummary(el.dataset.id);
   if(action==='font-up'){readerFont=Math.min(26,readerFont+1);render();return;}
@@ -1240,17 +1401,16 @@ app.addEventListener('change',e=>{
 
 app.addEventListener('submit',withOperation(async e=>{
   if(e.target.id==='annotationForm'){e.preventDefault();await saveAnnotation(new FormData(e.target));}
+  if(e.target.id==='evaluationPublishForm'){e.preventDefault();const excerpt=String(new FormData(e.target).get('excerpt')||'');await saveWork('evaluation',excerpt);}
   if(e.target.id==='reviewForm'){e.preventDefault();await submitReview(new FormData(e.target));}
   if(e.target.id==='postForm'){e.preventDefault();await submitPost(new FormData(e.target));}
-  if(e.target.id==='reportForm'){e.preventDefault();const fd=new FormData(e.target);try{await createReport({targetType:fd.get('targetType'),targetId:fd.get('targetId'),reason:fd.get('reason'),details:fd.get('details')});closeModal();notify('Жалоба отправлена модерации');}catch(err){showFeedback(`Не удалось отправить жалобу: ${err.message}`);}}
+  if(e.target.id==='reportForm'){e.preventDefault();const fd=new FormData(e.target);try{const report=await createReport({targetType:fd.get('targetType'),targetId:fd.get('targetId'),reason:fd.get('reason'),details:fd.get('details')});if(!report?.id)throw new Error('Сервер не подтвердил создание жалобы');closeModal();notify('Жалоба отправлена модерации');}catch(err){showFeedback(`Не удалось отправить жалобу: ${err.message}`);}}
   if(e.target.id==='authorVerificationForm'){e.preventDefault();const fd=new FormData(e.target);try{await requestAuthorVerification(String(fd.get('note')||''));closeModal();notify('Заявка отправлена. После проверки статус обновится.');}catch(err){showFeedback(`Не удалось отправить заявку: ${err.message}`);}}
   if(e.target.id==='postCommentForm'){e.preventDefault();await submitPostComment(new FormData(e.target));}
-  if(e.target.id==='evaluationFiltersForm'){e.preventDefault();saveEvaluationFilters(new FormData(e.target));}
+  if(e.target.id==='evaluationFiltersForm'){e.preventDefault();await saveEvaluationFilters(new FormData(e.target));}
   if(e.target.id==='evaluationSessionForm'){e.preventDefault();await beginEvaluationSession(new FormData(e.target));}
   if(e.target.id==='readFiltersForm'){e.preventDefault();saveReadFilters(new FormData(e.target));}
-  if(e.target.id==='communityForm'){e.preventDefault();submitCommunity(new FormData(e.target));}
   if(e.target.id==='profileForm'){e.preventDefault();await saveProfile(new FormData(e.target));}
-  if(e.target.id==='replyReviewForm'){e.preventDefault();saveReviewReply(new FormData(e.target));}
   if(e.target.id==='friendForm'){e.preventDefault();await addFriend(new FormData(e.target));}
   if(e.target.id==='collabGroupForm'){e.preventDefault();await saveCollaborationGroup(e.target,new FormData(e.target));}
   if(e.target.matches('.thread-message-form')){e.preventDefault();await sendThreadMessage(e.target,new FormData(e.target));}
@@ -1283,14 +1443,9 @@ function saveNotes(){
   update(s=>{s.privateNotes=String(notes.value||'');});notify('Заметки сохранены на этом устройстве');
 }
 
-// TODO: enable community mutations only after a server-backed membership API exists.
-function joinCommunity(){ notify('Сообщества · Скоро. Облачное участие пока недоступно.'); }
-function communityDialog(){ notify('Создание сообществ · Скоро'); }
-function submitCommunity(){ notify('Создание сообществ · Скоро'); }
-
 function generateSummary(workId){
-  const work=state.works.find(item=>item.id===workId);if(!work)return;
-  const reviews=state.reviews.filter(review=>review.workId===workId);
+  const work=state.studioWorks.find(item=>item.id===workId)||state.works.find(item=>item.id===workId);if(!work)return;
+  const reviews=state.reviews.filter(review=>review.workId===(work.cloudId?`cloud:${work.cloudId}`:workId));
   if(!reviews.length){notify('Для сводки пока недостаточно рецензий');return;}
   const average=reviews.reduce((sum,review)=>sum+Number(review.rating||0),0)/reviews.length;
   const categories={};for(const review of reviews)for(const [name,value] of Object.entries(review.categories||{}))(categories[name]??=[]).push(Number(value)||0);
@@ -1372,8 +1527,17 @@ async function beginEvaluationSession(fd){
   let size;try{size=validateSessionSize(fd.get('customSize')||fd.get('size'));}catch(error){showFeedback(error.message);return;}
   try{const result=await createEvaluationSession(size),session=createLocalSession(result.items,size,result.id);update(s=>{s.evaluationSession=session;s.ui.evaluationMode='session';s.ui.page='evaluation';s.ui.modal=null;s.ui.selectedQuote='';},{persist:false});render();}catch(error){showFeedback(`Не удалось создать сессию: ${error.message}`);}
 }
-async function openEvaluationCatalog(){
-  try{const items=await fetchEvaluationCatalog({limit:24});update(s=>{s.evaluationCatalog=items;s.ui.evaluationMode='catalog';},{persist:false});render();}catch(error){showFeedback(`Каталог недоступен: ${error.message}`);}
+async function openEvaluationCatalog({more=false}={}){
+  const limit=24,offset=more?state.evaluationCatalog.length:0;
+  try{
+    const items=await fetchEvaluationCatalog({limit:limit+1,offset,filters:state.ui.evaluationFilters});
+    const visible=items.slice(0,limit);
+    update(s=>{
+      s.evaluationCatalog=more?[...s.evaluationCatalog,...visible]:visible;
+      s.evaluationHasMore=items.length>limit;s.evaluationSession=null;s.ui.page='evaluate';s.ui.evaluationMode='catalog';
+    },{persist:false});
+    render();
+  }catch(error){showFeedback(`Каталог недоступен: ${error.message}`);}
 }
 function openCatalogEvaluation(versionId){
   const item=state.evaluationCatalog.find(entry=>entry.versionId===versionId);if(!item)return;const session=createLocalSession([item],1,`catalog:${versionId}`);update(s=>{s.evaluationSession=session;s.ui.page='evaluation';s.ui.selectedQuote='';},{persist:false});render();
@@ -1383,14 +1547,8 @@ async function advanceEvaluationSession(){
   if(!String(session.id).startsWith('catalog:')){try{await completeEvaluationItem(session.id,item.position);}catch(error){showFeedback(`Прогресс не сохранён: ${error.message}`);return;}}
   const next=advanceSession(session);update(s=>{s.evaluationSession=next;s.ui.selectedQuote='';if(next.status==='completed'){s.ui.page='evaluate';s.ui.evaluationMode=null;}},{persist:false});render();if(next.status==='completed')notify('Сессия завершена');
 }
-function startEvaluation(){
-  const candidates=pages.getEvaluationCandidates();
-  if(!candidates.length){notify('По текущим фильтрам нет подходящих отрывков');return;}
-  const current=state.ui.evaluationWorkId;
-  const currentIndex=candidates.findIndex(w=>w.id===current);
-  const next=candidates[(currentIndex+1+candidates.length)%candidates.length]||candidates[0];
-  update(s=>{s.ui.evaluationWorkId=next.id;s.ui.page='evaluation';s.ui.selectedQuote='';},{persist:false});
-  render();
+async function startEvaluation(){
+  return openEvaluationCatalog();
 }
 
 function evaluationFiltersDialog(){
@@ -1398,9 +1556,9 @@ function evaluationFiltersDialog(){
   const kinds=['Роман','Рассказ','Повесть','Стихотворение','Фрагмент'];
   openModal(`<h2>Фильтр оценки</h2><p class="muted">Настройте, какие короткие отрывки будут попадаться в режиме «Оценить».</p><form id="evaluationFiltersForm"><fieldset class="taxonomy-choices"><legend>Жанры</legend><input type="search" data-taxonomy-search placeholder="Найти жанр"><div class="taxonomy-choice-list">${(state.catalogs?.genres||[]).map(g=>`<label data-taxonomy-label="${esc(g.name.toLowerCase())}"><input type="checkbox" name="genres" value="${esc(g.name)}" ${(f.genres||[]).includes(g.name)?'checked':''}><span>${esc(g.name)}</span></label>`).join('')}</div></fieldset><fieldset><legend>Тип произведения</legend><div class="chip-checks">${kinds.map(k=>`<label><input type="checkbox" name="kinds" value="${k}" ${(f.kinds||[]).includes(k)?'checked':''}><span>${k}</span></label>`).join('')}</div></fieldset><label>Размер отрывка<select name="length"><option value="any" ${f.length==='any'?'selected':''}>Любой, до 5 минут</option><option value="tiny" ${f.length==='tiny'?'selected':''}>Очень короткий, до 2 минут</option><option value="short" ${f.length==='short'?'selected':''}>Обычный, 3–5 минут</option></select></label><button class="primary wide">Сохранить фильтр</button></form>`,'wide');
 }
-function saveEvaluationFilters(fd){
+async function saveEvaluationFilters(fd){
   update(s=>{s.ui.evaluationFilters={genres:fd.getAll('genres'),kinds:fd.getAll('kinds'),length:String(fd.get('length')||'any')};s.ui.evaluationWorkId=null;s.ui.modal=null;s.ui.page='evaluate';});
-  render();
+  await closeModal();return openEvaluationCatalog();
 }
 
 async function postCommentsDialog(postId){
@@ -1429,54 +1587,72 @@ function annotationDialog(selectedType='unclear'){
   const quote=(state.ui.selectedQuote||'').trim();if(!quote){notify('Сначала выделите фразу в тексте');return;}const type=ANNOTATION_TYPES.some(([value])=>value===selectedType)?selectedType:'unclear',label=ANNOTATION_TYPES.find(([value])=>value===type)?.[1];
   openModal(`<h2>${label}</h2><blockquote>“${esc(quote.slice(0,500))}”</blockquote><form id="annotationForm"><input type="hidden" name="type" value="${type}"><label>Пояснение <span class="muted">необязательно</span><textarea name="comment" rows="4" placeholder="Почему вы отметили этот фрагмент?"></textarea></label><div class="modal-actions"><button type="button" data-action="close-modal">Отмена</button><button class="primary">Сохранить</button></div></form>`);
 }
+function reviewTarget(workId,scope){
+  if(scope==='full')return state.works.find(work=>work.id===workId&&work.publicationStatus==='published');
+  const session=state.evaluationSession,item=session?.items[session.currentIndex];
+  if(state.ui.page!=='evaluation'||item?.workId!==workId||item.fragmentId)return null;
+  return {id:workId,cloud:true,cloudId:item.cloudWorkId,cloudVersionId:item.versionId,
+    title:item.title,version:item.version||' отрывка'};
+}
+
 async function saveAnnotation(fd){
-  const sessionItem=state.evaluationSession?.items?.[state.evaluationSession.currentIndex],legacy=state.ui.evaluationWorkId,localWork=state.works.find(work=>work.id===(sessionItem?.workId||legacy));const type=String(fd.get('type')||'comment'),body=String(fd.get('comment')||'').trim(),anchor=selectedTextAnchor||{selectedText:state.ui.selectedQuote};
-  const payload={type,body,...anchor,workId:sessionItem?.cloudWorkId||localWork?.cloudId||null,versionId:sessionItem?.versionId||localWork?.cloudVersionId||null,fragmentId:sessionItem?.fragmentId||null};if(!payload.workId&&!payload.fragmentId){showFeedback('Пометка требует облачную версию или фрагмент');return;}
-  try{const saved=await createCloudAnnotation(payload),key=`${sessionItem?.workId||legacy}:evaluation`,label=ANNOTATION_TYPES.find(([value])=>value===type)?.[1]||type;update(s=>{(s.annotations[key]??=[]).push({id:saved.id,type,label,quote:anchor.selectedText,comment:body,anchor});s.ui.selectedQuote='';s.ui.modal=null;});selectedTextAnchor=null;render();}catch(error){showFeedback(`Пометка не сохранена: ${error.message}`);}
+  const session=state.ui.page==='evaluation'?state.evaluationSession:null;
+  const item=session?.items[session.currentIndex];
+  const work=state.ui.page==='reader'?reviewTarget(state.ui.selectedWorkId,'full'):null;
+  const type=String(fd.get('type')||'comment'),body=String(fd.get('comment')||'').trim();
+  const anchor=selectedTextAnchor||{selectedText:state.ui.selectedQuote};
+  const versionId=item?.fragmentId?item.cloudVersionId:(item?.versionId||work?.cloudVersionId);
+  const payload={type,body,...anchor,workId:item?.cloudWorkId||work?.cloudId||null,versionId:versionId||null,fragmentId:item?.fragmentId||null};
+  if(!payload.workId&&!payload.fragmentId){showFeedback('Пометка требует облачную версию или фрагмент');return;}
+  try{
+    const saved=await createCloudAnnotation(payload);
+    if(!saved?.id)throw new Error('Сервер не подтвердил сохранение');
+    const key=item?`${item.versionId}:evaluation`:`${work.id}:full`;
+    const label=ANNOTATION_TYPES.find(([value])=>value===type)?.[1]||type;
+    update(s=>{(s.annotations[key]??=[]).push({id:saved.id,type,label,quote:anchor.selectedText,comment:body,anchor});s.ui.selectedQuote='';s.ui.modal=null;});
+    selectedTextAnchor=null;render();
+  }catch(error){showFeedback(`Пометка не сохранена: ${error.message}`);}
 }
 async function deleteAnnotation(work,scope,index){const key=`${work}:${scope}`,annotation=state.annotations[key]?.[index];try{if(annotation?.id)await deleteCloudAnnotation(annotation.id);update(s=>s.annotations[key]?.splice(index,1));render();}catch(error){showFeedback(`Пометка не удалена: ${error.message}`);}}
 async function refreshAuthorFeedback(){try{const rows=await fetchAuthorFeedback();update(s=>s.authorFeedback=rows||[],{persist:false});}catch(error){reportSyncIssue('feedback sync',error);}}
 
 function reviewDialog(workId,scope='full'){
-  const w=state.works.find(x=>x.id===workId); if(!w){showFeedback('Версия произведения недоступна. Обновите каталог.');return;} const existing=state.reviews.find(r=>r.workId===workId&&r.version===w.version&&r.authorId===state.user.id&&((r.scope||'evaluation')===scope));
-  openModal(`<h2>${existing?'Изменить рецензию':'Полноценная рецензия'}</h2><p>${esc(w.title)} · версия ${esc(w.version)}</p><form id="reviewForm"><input type="hidden" name="workId" value="${w.id}"><input type="hidden" name="scope" value="${scope}"><label>Общая оценка<select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}" ${existing?.rating===n?'selected':''}>${n} / 5</option>`).join('')}</select></label><div class="rating-grid">${FEEDBACK_CATEGORIES.map(c=>`<label>${c}<select name="cat:${c}">${[5,4,3,2,1].map(n=>`<option value="${n}" ${existing?.categories?.[c]===n?'selected':''}>${n}</option>`).join('')}</select></label>`).join('')}</div><label>Общее мнение<textarea name="comment" rows="7" minlength="30" required placeholder="Минимум 30 символов. Что работает, что стоит улучшить и почему?">${esc(existing?.comment||'')}</textarea></label><label class="toggle"><input type="checkbox" name="anonymous" ${existing?.anonymous?'checked':''}> Опубликовать анонимно</label><p class="muted">За полноценную рецензию начисляется XP. Пометки внутри текста также учитываются.</p><button class="primary wide">Опубликовать рецензию</button></form>`,'wide');
+  const w=reviewTarget(workId,scope); if(!w){showFeedback('Версия произведения недоступна. Обновите каталог.');return;} const existing=state.reviews.find(r=>r.workId===workId&&r.versionId===w.cloudVersionId&&r.authorId===state.user.id&&((r.scope||'evaluation')===scope));
+  openModal(`<h2>${existing?'Изменить рецензию':'Полноценная рецензия'}</h2><p>${esc(w.title)} · версия ${esc(w.version)}</p><form id="reviewForm"><input type="hidden" name="workId" value="${w.id}"><input type="hidden" name="scope" value="${scope}"><input type="hidden" name="versionId" value="${esc(w.cloudVersionId)}"><label>Общая оценка<select name="rating">${[5,4,3,2,1].map(n=>`<option value="${n}" ${existing?.rating===n?'selected':''}>${n} / 5</option>`).join('')}</select></label><div class="rating-grid">${FEEDBACK_CATEGORIES.map(c=>`<label>${c}<select name="cat:${c}">${[5,4,3,2,1].map(n=>`<option value="${n}" ${existing?.categories?.[c]===n?'selected':''}>${n}</option>`).join('')}</select></label>`).join('')}</div><label>Общее мнение<textarea name="comment" rows="7" minlength="30" required placeholder="Минимум 30 символов. Что работает, что стоит улучшить и почему?">${esc(existing?.comment||'')}</textarea></label><label class="toggle"><input type="checkbox" name="anonymous" ${existing?.anonymous?'checked':''}> Опубликовать анонимно</label><p class="muted">За полноценную рецензию начисляется XP. Пометки внутри текста также учитываются.</p><button class="primary wide">Опубликовать рецензию</button></form>`,'wide');
 }
 async function submitReview(fd){
-  const workId=String(fd.get('workId')); const scope=String(fd.get('scope')||'full'); const w=state.works.find(x=>x.id===workId); if(!w?.cloudId||!w?.cloudVersionId){showFeedback('Для рецензии нужна опубликованная облачная версия.');return;} const comment=String(fd.get('comment')||'').trim(); if(comment.length<30){showFeedback('Нужно минимум 30 символов.');return;}
+  const workId=String(fd.get('workId')); const scope=String(fd.get('scope')||'full'); const w=reviewTarget(workId,scope); if(!w?.cloudId||!w?.cloudVersionId||w.cloudVersionId!==fd.get('versionId')){showFeedback('Для рецензии нужна опубликованная облачная версия.');return;} const comment=String(fd.get('comment')||'').trim(); if(comment.length<30){showFeedback('Нужно минимум 30 символов.');return;}
   const cats={}; FEEDBACK_CATEGORIES.forEach(c=>cats[c]=Number(fd.get('cat:'+c)||0));
-  const annotationKey=`${workId}:${scope}`;
-  const previous=state.reviews.find(review=>review.workId===workId&&review.version===w.version&&review.authorId===state.user.id&&((review.scope||'evaluation')===scope));
+  const annotationKey=scope==='evaluation'?`${w.cloudVersionId}:evaluation`:`${workId}:full`;
+  const previous=state.reviews.find(review=>review.workId===workId&&review.versionId===w.cloudVersionId&&review.authorId===state.user.id&&((review.scope||'evaluation')===scope));
   const reviewInput={...previous,scope,anonymous:fd.get('anonymous')==='on',rating:Number(fd.get('rating')),comment,categories:cats,annotations:structuredClone(state.annotations[annotationKey]||[])};
   let savedReview;
   try{savedReview=await saveCloudReview({work:w,review:reviewInput});if(!savedReview?.id)throw new Error('Сервер не подтвердил сохранение рецензии');}
   catch(error){showFeedback(`Рецензия не опубликована: ${error.message}`,{kind:'error'});return;}
   let wasFirst=false;
   update(s=>{
-    let r=s.reviews.find(x=>x.workId===workId&&x.version===w.version&&x.authorId===s.user.id&&((x.scope||'evaluation')===scope));
+    let r=s.reviews.find(x=>x.workId===workId&&x.versionId===w.cloudVersionId&&x.authorId===s.user.id&&((x.scope||'evaluation')===scope));
     wasFirst=!r;
-    const payload={...reviewInput,id:r?.id||`cloud-review:${savedReview.id}`,cloud:true,cloudId:savedReview.id,workId,version:w.version,scope,authorId:s.user.id,author:s.user.name,reactions:r?.reactions||{helpful:0,disagree:0,unhelpful:0},createdAt:savedReview.created_at||new Date().toISOString()};
+    const payload={...reviewInput,id:r?.id||`cloud-review:${savedReview.id}`,cloud:true,cloudId:savedReview.id,workId,version:w.version,versionId:w.cloudVersionId,scope,authorId:s.user.id,author:s.user.name,reactions:r?.reactions||{helpful:0,disagree:0,unhelpful:0},createdAt:savedReview.created_at||new Date().toISOString()};
     if(r)Object.assign(r,payload);else s.reviews.push(payload);
     if(scope==='full'){
-      const current=s.reviews.filter(x=>x.workId===workId&&x.version===w.version&&x.scope==='full'); if(current.length){w.rating=current.reduce((a,x)=>a+x.rating,0)/current.length;w.ratingsCount=current.length;}
+      const current=s.reviews.filter(x=>x.workId===workId&&x.versionId===w.cloudVersionId&&x.scope==='full'); if(current.length){w.rating=current.reduce((a,x)=>a+x.rating,0)/current.length;w.ratingsCount=current.length;}
       s.library.reading=s.library.reading.filter(id=>id!==workId); if(!s.library.completed.includes(workId))s.library.completed.push(workId); s.readingProgress[workId]=100; s.ui.page='work';s.ui.selectedWorkId=workId;
     }else{
-      s.ui.page='evaluate';s.ui.evaluationWorkId=null;
+      s.ui.evaluationWorkId=null;
     }
     s.ui.modal=null;
   });
   if(scope==='full'&&w.cloud)saveCloudReadingProgress(w,{progress:100,status:'completed'}).catch(error=>reportSyncIssue('Прогресс чтения',error));
   await closeModal();render();
   if(scope==='evaluation'){
-    openModal(`<div class="review-success"><span class="eyebrow">Рецензия опубликована</span><h2>${wasFirst?'Спасибо за отзыв':'Рецензия обновлена'}</h2><p>Отзыв привязан к версии ${esc(w.version)}. Можно сразу перейти к следующему короткому отрывку.</p><div class="actions"><button data-action="navigate" data-page="evaluate">Закончить</button><button class="primary" data-action="evaluate-next">ОЦЕНИТЬ ДАЛЕЕ →</button></div></div>`);
+    await advanceEvaluationSession();
+    notify(wasFirst?'Рецензия опубликована':'Рецензия обновлена');
   }else{
     notify(wasFirst?'Произведение прочитано. Рецензия опубликована':'Рецензия обновлена');
   }
 }
 async function reactReview(id,kind){const review=state.reviews.find(x=>x.id===id);if(review?.cloudId){try{await setCloudReviewReaction(review.cloudId,kind);await refreshCloudLiterature();render();return;}catch(err){showFeedback(`Реакция не сохранена: ${err.message}`);return;}}update(s=>{const r=s.reviews.find(x=>x.id===id);if(!r)return;r.reactions??={helpful:0,disagree:0,unhelpful:0};const prev=r.myReaction||null;if(prev===kind){r.reactions[kind]=Math.max(0,(r.reactions[kind]||0)-1);r.myReaction=null;}else{if(prev)r.reactions[prev]=Math.max(0,(r.reactions[prev]||0)-1);r.reactions[kind]=(r.reactions[kind]||0)+1;r.myReaction=kind;}});render();}
-// TODO: persist author replies through an ownership-checked cloud API before enabling.
-function replyReviewDialog(){ notify('Ответы автора · Скоро'); }
-function saveReviewReply(){ notify('Ответы автора · Скоро'); }
-
 function postDialog(){openModal(`<h2>Новый пост</h2><form id="postForm"><label>Текст<textarea name="text" rows="5" placeholder="Что хотите рассказать?"></textarea></label><label>Фото или видео<input name="media" type="file" multiple accept="image/*,video/mp4,video/webm"></label><p class="muted">Фото и видео загружаются в Supabase Storage. Для медиа нужен облачный вход.</p><button class="primary wide">Опубликовать</button></form>`,'wide');}
 async function submitPost(fd){
   const text=String(fd.get('text')||'').trim();const files=fd.getAll('media').filter(x=>x&&x.size);if(!text&&!files.length)return;
@@ -1485,47 +1661,47 @@ async function submitPost(fd){
 }
 async function likePost(id){const p=state.posts.find(x=>x.id===id);if(!p?.cloud){notify('Этот пост не является серверным');return;}try{await toggleCloudPostLike(p.cloudId);await refreshCloudFeed();const post=state.posts.find(item=>item.id===id);if(post)for(const button of app.querySelectorAll('[data-action="like-post"]'))if(button.dataset.id===id)button.textContent=`♡ ${post.likes}`;}catch(err){showFeedback(err.message);}}
 
-function collectEditor(){
-  const f=document.querySelector('#workEditor');if(!f)return null;const fd=new FormData(f);syncStudioEditor();const w=state.works.find(x=>x.id===f.dataset.id);if(!w)return null;
-  let content='';
-  if(w.editorMode==='book') content=(w.bookPages||[]).filter(p=>p.type==='content').map(p=>(p.canvas?.objects||[]).filter(o=>o.type==='text').map(o=>textFromHtml(o.html)).filter(Boolean).join('\n')).filter(Boolean).join('\n\n');
-  else content=(w.documentPages||[]).map(p=>textFromHtml(p.html)).filter(Boolean).join('\n\n');
-  const evaluationText=w.creationType==='fragment'?content:String(fd.get('evaluationText')||w.evaluationText||'');
-  return {id:f.dataset.id,title:String(fd.get('title')||w.title||'').trim(),kind:fd.get('kind')||w.kind,genres:fd.getAll('genres').map(String).filter(Boolean),summary:String(fd.get('summary')||'').trim(),targetType:String(fd.get('targetType')||w.targetType||'Фрагмент'),evaluationTarget:String(fd.get('evaluationTarget')||w.evaluationTarget||'Фрагмент').trim(),evaluationText,feedbackWanted:fd.getAll('feedback'),formatId:Number(fd.get('formatId'))||null,genreIds:fd.getAll('genres').map(name=>Number(state.catalogs.genres.find(item=>item.name===name)?.id)).filter(Number.isFinite).slice(0,3),audienceIds:fd.getAll('audienceIds').map(Number).filter(Number.isFinite),tagIds:fd.getAll('tagIds').map(Number).filter(Number.isFinite).slice(0,30),content};
-}
-async function saveWork(mode='draft'){
-  if(hasLegacyRecovery(state.works)){showFeedback('Сохранение приостановлено: восстановите старые изображения. Исходный снимок на устройстве сохранён; новые правки пока только в памяти.',{kind:'error'});return;}
-  const x=collectEditor(); if(!x||!x.title){showFeedback('Укажите название.');return;}
-  const current=state.works.find(z=>z.id===x.id); const fragment=current?.creationType==='fragment';
-  if(mode==='published'&&!x.content.trim()){showFeedback('Чтобы опубликовать полное произведение, добавьте текст.');return;}
-  if(mode==='evaluation'&&!x.evaluationText.trim()&&!x.content.trim()){showFeedback('Добавьте текст для оценки.');return;}
-  update(s=>{
-    const w=s.works.find(z=>z.id===x.id); if(!w)return;
-    Object.assign(w,{title:x.title,kind:x.kind,genres:x.genres,summary:x.summary,targetType:x.targetType,evaluationTarget:x.evaluationTarget,evaluationText:x.evaluationText,feedbackWanted:x.feedbackWanted,formatId:x.formatId,genreIds:x.genreIds,audienceIds:x.audienceIds,tagIds:x.tagIds,content:x.content,minutes:Math.max(1,Math.ceil(x.content.length/900))});
-    if(w.editorMode==='book'){const cover=w.bookPages?.find(p=>p.type==='cover');const title=w.bookPages?.find(p=>p.type==='title');if(cover){cover.title=w.title;cover.author=w.author;}if(title){title.title=w.title;title.author=w.author;}if(cover?.canvas?.background?.image)w.cover=cover.canvas.background.image;}
-    if(mode==='published'&&!fragment){const first=w.publicationStatus!=='published';w.publicationStatus='published';w.publishedAt=w.publishedAt||new Date().toISOString();if(first)s.user.xp+=10;}
-    if(mode==='evaluation'){const first=w.evaluationStatus!=='open';w.evaluationStatus='open';w.evaluationOpenedAt=new Date().toISOString();if(first)s.user.xp+=5;w.authorActivity=(w.authorActivity||0)+3;}
-    w.status=w.evaluationStatus==='open'?'evaluation':w.publicationStatus==='published'?'published':'draft';
-  });
-  const local=state.works.find(z=>z.id===x.id);
-  if(isCloudAuthenticated()&&state.user?.role==='author'&&state.user?.verified&&local){
-    try{
-      const result=await persistStudioWork(local,mode);
-      if(result.fragment){render();notify(mode==='evaluation'?'Фрагмент опубликован для оценки':'Фрагмент сохранён');return;}
-      await saveCloudWorkTaxonomy(result.work.id,{formatId:x.formatId,genreIds:x.genreIds,audienceIds:x.audienceIds,tagIds:x.tagIds});
-    }catch(err){showFeedback(`Локально сохранено, но Supabase не синхронизирован: ${err.message}`);return;}
-  }
-  const msg=mode==='published'?'Произведение опубликовано в разделе «Читать»':mode==='evaluation'?'Текст опубликован в разделе «Оценить»':'Черновик сохранён';render();notify(msg);
+function studioPlainText(work){
+  return workPages(work).filter(page=>!page.type||page.type==='content')
+    .map(page=>page.canvas.objects.filter(object=>object.type==='text')
+      .map(object=>textFromHtml(object.html)).filter(Boolean).join('\n')).filter(Boolean).join('\n\n');
 }
 
-function closeEvaluation(){
-  syncStudioEditor();const id=document.querySelector('#workEditor')?.dataset.id;const w=state.works.find(x=>x.id===id);if(!w)return;
-  update(s=>{w.evaluationStatus='closed';w.status=w.publicationStatus==='published'?'published':'draft';});render();notify('Приём новых оценок закрыт. Старые рецензии сохранены.');
+function collectEditor(){
+  const f=document.querySelector('#workEditor');if(!f)return null;const fd=new FormData(f);syncStudioEditor();const w=state.studioWorks.find(x=>x.id===f.dataset.id);if(!w)return null;
+  const content=studioPlainText(w);
+  const evaluationText=w.creationType==='fragment'?content:String(fd.get('evaluationText')??w.evaluationText??'');
+  return {id:f.dataset.id,title:String(fd.get('title')??w.title??'').trim(),kind:fd.get('kind')||w.kind,genres:fd.getAll('genres').map(String).filter(Boolean),summary:String(fd.get('summary')||'').trim(),targetType:String(fd.get('targetType')||w.targetType||'Фрагмент'),evaluationTarget:String(fd.get('evaluationTarget')||w.evaluationTarget||'Фрагмент').trim(),evaluationText,feedbackWanted:fd.getAll('feedback'),contentRating:String(fd.get('contentRating')||w.contentRating||'general'),formatId:Number(fd.get('formatId'))||null,genreIds:fd.getAll('genres').map(name=>Number(state.catalogs.genres.find(item=>item.name===name)?.id)).filter(Number.isFinite).slice(0,3),audienceIds:fd.getAll('audienceIds').map(Number).filter(Number.isFinite),tagIds:fd.getAll('tagIds').map(Number).filter(Number.isFinite).slice(0,30),content};
 }
-function newVersion(){
-  syncStudioEditor();const id=document.querySelector('#workEditor')?.dataset.id;const w=state.works.find(x=>x.id===id);if(!w)return;const [a,b]=w.version.split('.').map(Number);
-  update(s=>{w.version=`${a}.${(b||0)+1}`;w.cloudVersionId=null;w.publicationStatus='draft';w.evaluationStatus='closed';w.status='draft';});render();notify('Создана новая версия. Старые отзывы остались у предыдущей версии.');
+function publishEvaluationDialog(){
+  const work=captureStudioDraft();
+  if(!work)return;
+  if(work.creationType==='fragment')return saveWork('evaluation');
+  openModal(`<h2>Отрывок для оценки</h2><form id="evaluationPublishForm"><label>Текст отрывка<textarea name="excerpt" required rows="8">${esc(work.evaluationText||'')}</textarea></label><p>Читатели увидят этот отрывок, название, тип и жанры.</p><button class="primary wide">Открыть приём рецензий</button></form>`,'wide');
 }
+
+async function saveWork(action='draft',excerpt){
+  const work=captureStudioDraft();
+  if(!work||!work.title){showFeedback('Укажите название.');return;}
+  if(excerpt!==undefined){work.evaluationText=excerpt.trim();const input=document.querySelector('#workEditor [name=evaluationText]');if(input)input.value=work.evaluationText;}
+  recordStudioDraft(work);
+  if(action==='published'&&!work.content.trim()){showFeedback('Добавьте текст произведения.');return;}
+  if(action==='evaluation'&&!work.evaluationText.trim()){showFeedback('Укажите текст отрывка для оценки.');return;}
+  try{
+    const result=await persistStudioWork(work,action);
+    if(!result)return;
+    if(action!=='draft'){
+      await closeModal();
+      await refreshCloudLiterature();
+      if(state.ui.page==='create')render();
+    }
+    const message={draft:'Черновик сохранён в облаке',published:'Произведение опубликовано в разделе «Читать»',
+      evaluation:'Отрывок опубликован в каталоге оценки',close:'Приём новых оценок закрыт. Рецензии сохранены.'};
+    notify(message[action]);
+  }catch(error){if(!work.saveConflict)showFeedback(`Сервер не подтвердил операцию: ${error.message}`);}
+}
+
+function closeEvaluation(){return saveWork('close');}
 
 function profileDialog(){openModal(profileEditor(state.user,state.catalogs||{genres:[],topics:[]}), 'wide');}
 function profileMediaBusy(busy){
@@ -1566,14 +1742,18 @@ async function bootstrap(){
     try{
       const profile=await getMyProfile();
       if(profile){
-        const user=cloudUserFrom(profile,auth.user,state.user||{});
+        const user=cloudUserFrom(profile,auth.user,state.user?.id===auth.user.id?state.user:{});
         await refreshIdentityData(user);
         update(s=>{s.user=user;s.cloud={...(s.cloud||{}),connected:true,serverOnline:true};},{persist:true});
         await refreshCloudLiterature();await refreshCloudFeed();await refreshCloudChats(false);await refreshNotifications(false);if(user.isAdmin)await refreshAdminData(false);startCloudPolling();
       }else update(s=>s.user=null,{persist:false});
-    }catch(err){reportSyncIssue('bootstrap profile',err);update(s=>s.user=null,{persist:false});}
+    }catch(err){
+      reportSyncIssue('Загрузка профиля',err);
+      if(getSession()?.user?.id===auth.user.id&&state.user?.id===auth.user.id&&(!err.status||err.status>=500))restoreStudioDrafts();
+      else update(s=>s.user=null,{persist:false});
+    }
   }else{
-    stopCloudPolling();update(s=>{s.user=null;s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});
+    stopCloudPolling();update(s=>{s.user=null;s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});
   }
   authReady=true;render();await restoreLocation({initial:true});
 }

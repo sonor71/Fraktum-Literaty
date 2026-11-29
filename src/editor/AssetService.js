@@ -19,6 +19,6 @@ export class AssetService {
     const storagePath=`${workId}/${assetId}-${safeName}`;
     const uploaded=await this.upload(storagePath,file);
     const persistedPath=uploaded?.storagePath||storagePath;
-    return {assetId,storagePath:persistedPath,url:uploaded?.url||this.resolveUrl(persistedPath),name:file.name||'Изображение'};
+    return {assetId,storagePath:persistedPath,url:uploaded?.url||this.resolveUrl?.(persistedPath),name:file.name||'Изображение'};
   }
 }

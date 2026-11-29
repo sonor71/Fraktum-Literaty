@@ -78,6 +78,6 @@ test('legacy embedded binary is recoverable and blocks persistence until Storage
 test('path-only image resolves through the current public Storage URL after reload',()=>{
   const original=globalThis.__FRAKTUM_CONFIG__;
   globalThis.__FRAKTUM_CONFIG__={VITE_SUPABASE_URL:'https://project.supabase.co/'};
-  try{assert.equal(normalizeMediaObject({assetPath:'user/work/photo name.png'},'page').url,'https://project.supabase.co/storage/v1/object/public/lit-work-assets/user/work/photo%20name.png');}
+  try{assert.equal(normalizeMediaObject({assetPath:'user/work/photo name.png'},'page').url,'/__lit_work_asset__/user/work/photo name.png');}
   finally{globalThis.__FRAKTUM_CONFIG__=original;}
 });

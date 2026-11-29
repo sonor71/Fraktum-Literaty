@@ -1,7 +1,7 @@
 {
   "name": "fraktum-literature",
   "private": true,
-  "version": "0.19.0",
+  "version": "0.20.0",
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",
@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.11",
-    "eslint": "10.13.0",
+    "eslint": "10.16.0",
     "playwright-core": "1.64.1",
     "typescript": "5.9.3"
   }

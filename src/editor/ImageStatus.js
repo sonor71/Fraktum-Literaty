@@ -10,6 +10,6 @@ export function attachEditorImageStatus(root=document){
     };
     image.addEventListener('error',failed);
     image.addEventListener('load',()=>{image.hidden=false;image.parentElement.querySelector(':scope > .media-load-error')?.remove();});
-    if(!image.getAttribute('src')||(image.complete&&image.naturalWidth===0))failed();
+    if(!image.dataset.workAsset&&(!image.getAttribute('src')||(image.complete&&image.naturalWidth===0)))failed();
   });
 }

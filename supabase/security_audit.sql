@@ -10,13 +10,14 @@ select n.nspname schema,p.proname,pg_get_function_identity_arguments(p.oid) argu
   has_function_privilege('authenticated',p.oid,'EXECUTE') authenticated_execute,
   has_function_privilege('service_role',p.oid,'EXECUTE') service_execute,
   case
+    when p.proname in ('lit_save_studio_draft','lit_list_evaluation_excerpts','lit_list_work_reviews','lit_save_work_review') then 'Foundation RPC: authenticate and scope rows before returning data'
     when p.proname='lit_resolve_author_verification' then 'Persisted admin gate required; authenticated admins + service'
     when p.proname like 'lit_resolve_author_verification_internal_%' then 'Legacy implementation: no PUBLIC/anon/authenticated execute'
     when p.proname in ('lit_create_evaluation_session','lit_complete_evaluation_item','lit_evaluate_my_achievements') then 'Authenticated self-scoped RPC; inspect ownership checks'
     else 'Review definition and callers individually before changing grants'
   end review
 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-where n.nspname='public' and p.prosecdef and p.prokind='f'
+where n.nspname in ('public','lit_private') and p.prosecdef and p.prokind='f'
 order by p.proname,arguments;
 
 -- Complete Literature RLS and role grant inventory, including legacy tables.

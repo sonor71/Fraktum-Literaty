@@ -17,7 +17,7 @@ test('completed library books from another author expose reading instead of edit
 test('authors retain editor and analytics controls for their own works',()=>{
   state.user={id:'author',name:'Author',username:'author',role:'author',xp:0,reputation:0};
   state.ui.profileTab='writing';
-  state.works=[{id:'own-work',authorId:'author',title:'Draft',version:'1',writingStatus:'draft'}];
+  state.studioWorks=[{id:'own-work',authorId:'author',title:'Draft',version:'1',writingStatus:'draft'}];
   const html=profileView();
   assert.match(html,/data-action="studio-select" data-id="own-work"/);
   assert.match(html,/data-action="analytics" data-id="own-work"/);

@@ -1,3 +1,4 @@
+import {workAssetPath,workAssetRef} from './editor/WorkAsset.js';
 import {durableImageUrl,normalizeMediaObject,normalizePageMedia} from './editor/MediaModel.js';
 import {hasLegacyRecovery,preserveLegacyImage} from './editor/LegacyMediaRecovery.js';
 import {assertPersistableDocument} from './editor/Serialization.js';
@@ -48,9 +49,10 @@ function canvasForLegacyPage(page,work,index){
   }
   return {background:{color:'#f7f1e5',image:'',fit:'cover',position:'center'},textColor:'#191715',objects:[textObject(`flow-${now}-${index}`,p.html||textToHtml(work.content||''),72,72,616,936,{role:'body',flow:true,z:1})]};
 }
-function normalizeWork(work){
+export function normalizeWork(work){
   const w={...work};
   const coverRecoveryKey=preserveLegacyImage(w.cover);if(coverRecoveryKey){w.coverRecoveryKey=coverRecoveryKey;w.cover='';}
+  const coverPath=workAssetPath(w.cover);if(coverPath)w.cover=workAssetRef(coverPath);
   if(!w.publicationStatus) w.publicationStatus=w.status==='draft'?'draft':'published';
   if(!w.evaluationStatus) w.evaluationStatus=w.status==='evaluation'?'open':'closed';
   if(!w.targetType) w.targetType=w.evaluationTarget==='Весь текст'?'Всё произведение':'Фрагмент';
@@ -68,7 +70,12 @@ function normalizeWork(work){
   w.bookPages=w.bookPages.map((p,i)=>normalizePageMedia({...p,canvas:canvasForLegacyPage(p,w,i)}));
   w.documentPages=w.documentPages.map(normalizePageMedia);
   if(!Array.isArray(w.mediaLibrary)) w.mediaLibrary=[];
-  w.mediaLibrary=w.mediaLibrary.map(asset=>{const legacyMediaKey=preserveLegacyImage(asset.url||asset.src);return legacyMediaKey?{...asset,legacyMediaKey,url:'',src:''}:{...asset,url:durableImageUrl(asset.url||asset.src),src:durableImageUrl(asset.url||asset.src)};});
+  w.mediaLibrary=w.mediaLibrary.map(asset=>{
+    const legacyMediaKey=preserveLegacyImage(asset.url||asset.src);
+    const storagePath=asset.storagePath||asset.assetPath||workAssetPath(asset.url||asset.src);
+    const url=workAssetRef(storagePath)||durableImageUrl(asset.url||asset.src);
+    return legacyMediaKey?{...asset,legacyMediaKey,url:'',src:''}:{...asset,storagePath,url,src:url};
+  });
   if(w.evaluationStatus==='open') w.status='evaluation';
   else w.status=w.publicationStatus==='published'?'published':'draft';
   return w;
@@ -81,6 +88,8 @@ function baseState(){
     catalogs:{genres:[],topics:[],formats:[],audiences:[],tags:[]},
     migrations:{},
     works:[],
+    studioWorks:[],
+    legacyWorks:[],
     posts:[],
     postComments:[],
     reviews:[],
@@ -128,7 +137,8 @@ export function loadState(){
     return {
       ...base,
       ...saved,
-      works,
+      works:works.filter(work=>work.cloud&&work.publicationStatus==='published'&&work.authorId!==saved.user?.id),
+      legacyWorks:Array.isArray(saved.legacyWorks)?saved.legacyWorks.map(normalizeWork):works.filter(work=>!saved.user||work.authorId===saved.user.id||!work.cloud),
       posts,
       postComments,
       ui:{
@@ -147,11 +157,14 @@ export function loadState(){
 export let state=loadState();
 
 export function save(){
-  if(hasLegacyRecovery(state.works)){state.cloud.error='Восстановите старые изображения в облако. Исходный снимок на устройстве сохранён.';return;}
-  const copy=structuredClone(state);
+  if(hasLegacyRecovery(state.legacyWorks)){state.cloud.error='Восстановите старые изображения в облако. Исходный снимок на устройстве сохранён.';return;}
+  const {studioWorks, ...persisted}=state;
+  const copy=structuredClone(persisted);
   copy.ui.modal=null; copy.ui.toast=null; copy.ui.selectedQuote='';
-  assertPersistableDocument(copy.works);
-  localStorage.setItem(KEY,JSON.stringify(copy));
+  try{
+    assertPersistableDocument(copy.works);
+    localStorage.setItem(KEY,JSON.stringify(copy));
+  }catch(error){state.cloud.error=error.message;}
 }
 
 export function update(mutator,{persist=true}={}){
