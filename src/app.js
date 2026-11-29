@@ -1,3 +1,6 @@
+import {manuscriptStats,recordWritingDelta} from './editor/ManuscriptStats.js';
+import {exportForm,exportWarnings} from './publishing/ExportView.js';
+import {importFileForm,importPreview} from './publishing/ImportView.js';
 import {materializePagination,setPageText} from './editor/PageReflow.js';
 import {normalizePaper,paperSizes} from './editor/Paper.js';
 import {renderPageNotes} from './editor/PageNotes.js';
@@ -25,7 +28,7 @@ import {cropProfileImage} from './profile/ProfileMediaService.js';
 import {removeProfileMedia,saveMyProfile} from './cloud.js';
 import {profileMediaState} from './profile/ProfileService.js';
 import {captureTextAnchor} from './annotations/TextAnchor.js';
-import {mountRichText,runTextCommand,applyTextTool,textTools,setTextExclusions,textSnapshot,focusText,readTextDocument,findText,replaceDocumentText,paginateBody,insertInlineIllustration,joinTextDocuments,updateTextDocument} from './editor/RichText.js';
+import {mountRichText,runTextCommand,applyTextTool,textTools,setTextExclusions,textSnapshot,focusText,readTextDocument,readImportedDocument,findText,replaceDocumentText,paginateBody,insertInlineIllustration,joinTextDocuments,updateTextDocument} from './editor/RichText.js';
 import {sanitizeHtml} from './security/SanitizeHtml.js';
 import {advanceSession,createLocalSession,validateSessionSize} from './evaluation/EvaluationService.js';
 import {fetchCloudPost} from './cloud.js';
@@ -86,9 +89,10 @@ const editorRoot=createPageHistory({
     studioTextFocus=target.text||null;
     render();
   },
-  onChange:()=>{
+  onChange:change=>{
     const work=currentCanvasState()?.w;
-    if(work)scheduleStudioAutosave(work);
+    if(work&&change?.before)recordWritingDelta(work,change.before,change.after,plainObjectText);
+    if(work)scheduleStudioAutosave(work,change);
   }
 });
 document.addEventListener('keydown',event=>{
@@ -234,7 +238,7 @@ window.addEventListener('scroll',()=>{
 window.addEventListener('popstate',()=>{restoreLocation().catch(error=>notify(`Не удалось перейти: ${error.message}`));});
 window.addEventListener('keydown',event=>{if(modalLifecycle.trap(event))return;if(event.key==='Escape'&&state.ui.chatPanelOpen&&!state.ui.modal){toggleChatPanel();}});
 function openModal(html,size){const markup=modal(html,size);update(s=>s.ui.modal=markup,{persist:false});modalLifecycle.open(markup);attachDialogControls(modalLifecycle.node);workImages.attach(modalLifecycle.node);}
-function closeModal(){return modalLifecycle.close();}
+function closeModal(){pendingManuscript=null;return modalLifecycle.close();}
 
 const dialogBindings=new WeakSet();
 function attachDialogControls(root){
@@ -336,9 +340,10 @@ function recordStudioDraft(work){
   if(work.authorId!==state.user?.id)return false;
   const snapshot=studioSnapshot(work);
   const previous=work.recovery;
-  if(previous&&JSON.stringify(previous.snapshot)===JSON.stringify(snapshot))return !unprotectedDrafts.has(work.draftId);
+  if(previous?.snapshot&&JSON.stringify(previous.snapshot)===JSON.stringify(snapshot))return !unprotectedDrafts.has(work.draftId);
   const record={id:work.draftId,revision:work.draftRevision||0,snapshot,mutation:crypto.randomUUID(),
     priorMutation:work.inFlightMutation,savedAt:Date.now(),ready:true};
+  record.legacyPending=hasLegacyRecovery(work);
   work.recovery=record;
   try{
     record.storageKey=draftJournal.write(work.authorId,work.draftId,record);
@@ -351,6 +356,24 @@ function recordStudioDraft(work){
     showStudioStatus(work,'Не удалось сохранить на устройстве. Сохраните в облако перед выходом.');
     return false;
   }
+}
+
+function recordStudioPageChange(work,index){
+  const previous=work.recovery;
+  const field=work.editorMode==='book'?'bookPages':'documentPages';
+  const page=work[field]?.[index];
+  if(!page||!previous?.ready||!previous.storageKey||previous.id!==work.draftId||
+     previous.legacyPending||unprotectedDrafts.has(work.draftId)||work.creationType==='fragment')return false;
+  const baseMutation=previous.baseMutation||previous.mutation;
+  const pages=[...(previous.pages||[])].filter(([mode,position])=>mode!==field||position!==index);
+  pages.push([field,index,structuredClone(page)]);
+  const record={id:work.draftId,baseMutation,revision:work.draftRevision||0,mutation:crypto.randomUUID(),
+    priorMutation:work.inFlightMutation??previous.priorMutation,savedAt:Date.now(),ready:true,pages,writingStats:work.writingStats};
+  try{record.storageKey=draftJournal.writePages(work.authorId,work.draftId,record);}
+  catch{return false;}
+  work.recovery=record;
+  showStudioStatus(work,'Черновик сохранён на этом устройстве');
+  return true;
 }
 
 function captureStudioDraft(){
@@ -369,12 +392,15 @@ function captureStudioDraft(){
   return work;
 }
 
-function scheduleStudioAutosave(work=captureStudioDraft()){
-  if(!work)return;
-  work.content=studioPlainText(work);
-  if(work.creationType==='fragment')work.evaluationText=work.content;
-  recordStudioDraft(work);
-  if(hasLegacyRecovery(work)||!work.recovery||work.saveConflict)return;
+function scheduleStudioAutosave(work=captureStudioDraft(),change=null){
+  if(!work||work.authorId!==state.user?.id)return;
+  const patched=Number.isInteger(change?.pageIndex)&&recordStudioPageChange(work,change.pageIndex);
+  if(!patched){
+    work.content=studioPlainText(work);
+    if(work.creationType==='fragment')work.evaluationText=work.content;
+    recordStudioDraft(work);
+  }
+  if(work.recovery?.legacyPending||!work.recovery||work.saveConflict)return;
   clearTimeout(studioTimers.get(work.draftId));
   studioTimers.set(work.draftId,setTimeout(()=>{
     studioTimers.delete(work.draftId);
@@ -386,9 +412,10 @@ function persistStudioWork(work,action='draft'){
   clearTimeout(studioTimers.get(work.draftId));
   studioTimers.delete(work.draftId);
   const pending=work.recovery;
+  if(pending?.pages)work.content=studioPlainText(work);
   const snapshot=studioSnapshot(work);
   // Retrying a draft uses the same token. Explicit actions are never replayed by autosave.
-  const mutation=action==='draft'&&pending?.ready&&JSON.stringify(pending.snapshot)===JSON.stringify(snapshot)
+  const mutation=action==='draft'&&pending?.ready&&(pending.pages||JSON.stringify(pending.snapshot)===JSON.stringify(snapshot))
     ?pending.mutation:crypto.randomUUID();
   return queueStudioSave(async()=>{
     if(work.authorId!==state.user?.id||state.user?.role!=='author'||!state.user.verified||!isCloudAuthenticated()){
@@ -413,7 +440,7 @@ function persistStudioWork(work,action='draft'){
       }else if(work.recovery){
         const latest=work.recovery;
         latest.revision=work.draftRevision;
-        try{latest.storageKey=draftJournal.write(work.authorId,work.draftId,latest);}
+        try{latest.storageKey=latest.pages?draftJournal.writePages(work.authorId,work.draftId,latest):draftJournal.write(work.authorId,work.draftId,latest);}
         catch{unprotectedDrafts.add(work.draftId);}
       }
       showStudioStatus(work,work.recovery?'Есть новые правки на этом устройстве':'Черновик сохранён в облаке');
@@ -977,8 +1004,8 @@ function updateEditorWordCount(){
   const label=document.querySelector('#editorWordCount');
   const ctx=currentCanvasState();
   if(!label||!ctx)return;
-  const text=studioPlainText(ctx.w);
-  label.textContent=`${text?text.split(/\s+/).length:0} слов · ${[...text].length} знаков · ${workPages(ctx.w).length} стр.`;
+  const count=manuscriptStats(ctx.w,plainObjectText);
+  label.textContent=`${count.words} слов · ${count.chars} знаков · ${count.pages} стр.`;
 }
 function execEditorCommand(command,value=null){
   const editor=activeRichEditor();
@@ -1275,13 +1302,186 @@ async function uploadStudioAsset(file,workId=currentCanvasState()?.w?.draftId||'
   return workAssets.uploadImage(file,{workId:String(workId).replace(/^cloud:/,''),actor});
 }
 
-function startCreateProject(type,mode){
-  const id=crypto.randomUUID();
-  update(s=>{
-    const blank={id,draftId:id,draftRevision:0,authorId:s.user.id,author:s.user.name,title:'Без названия',kind:type==='fragment'?'Фрагмент':'Роман',genres:[],summary:'',cover:'/assets/home/reading-cover.png',version:'0.1',rating:0,ratingsCount:0,authorActivity:20,createdAt:new Date().toISOString(),minutes:2,publicationStatus:'draft',evaluationStatus:'closed',status:'draft',targetType:'Фрагмент',evaluationTarget:'Фрагмент',evaluationText:'',feedbackWanted:[],content:'',creationType:type,writingStatus:type==='draft'?'draft':'writing',editorMode:mode,documentPages:[{id:'doc-'+Date.now(),html:'<p><br></p>'}],bookPages:[makeCanvasPage('cover','Без названия',s.user.name),makeCanvasPage('title','Без названия',s.user.name),makeCanvasPage('content','Без названия',s.user.name)],mediaLibrary:[]};
-    s.studioWorks.unshift(blank);s.ui.selectedStudioWorkId=id;s.ui.createDraftType=null;s.ui.bookPageIndex=0;s.ui.bookViewMode=false;s.ui.bookSpreadIndex=0;s.ui.page='create';
-  }); render();scheduleStudioAutosave();
+function blankStudioWork(type,mode,id=crypto.randomUUID(),title='Без названия'){
+  const user=state.user;
+  return {id,draftId:id,draftRevision:0,authorId:user.id,author:user.name,title,kind:type==='fragment'?'Фрагмент':'Роман',
+    genres:[],summary:'',cover:'/assets/home/reading-cover.png',version:'0.1',rating:0,ratingsCount:0,authorActivity:20,
+    createdAt:new Date().toISOString(),minutes:2,publicationStatus:'draft',evaluationStatus:'closed',status:'draft',
+    targetType:'Фрагмент',evaluationTarget:'Фрагмент',evaluationText:'',feedbackWanted:[],content:'',creationType:type,
+    writingStatus:type==='draft'?'draft':'writing',editorMode:mode,documentPages:[makeCanvasPage('content',title,user.name)],
+    bookPages:[makeCanvasPage('cover',esc(title),esc(user.name)),makeCanvasPage('title',esc(title),esc(user.name)),makeCanvasPage('content',title,user.name)],mediaLibrary:[]};
 }
+
+function openNewStudioWork(work){
+  update(s=>{
+    s.studioWorks.unshift(work);s.ui.selectedStudioWorkId=work.id;s.ui.createDraftType=null;
+    s.ui.bookPageIndex=0;s.ui.bookViewMode=false;s.ui.bookSpreadIndex=0;s.ui.canvasSelectedObjectId=null;s.ui.page='create';
+  });
+  render();scheduleStudioAutosave();
+}
+
+function startCreateProject(type,mode){openNewStudioWork(blankStudioWork(type,mode));}
+
+let pendingManuscript=null;
+
+function openManuscriptImport(){
+  pendingManuscript=null;
+  openModal(importFileForm());
+}
+
+async function reviewManuscript(form){
+  const file=new FormData(form).get('manuscript');
+  if(!file?.size)throw new Error('Выберите файл с рукописью');
+  const actor=state.user?.id;
+  const project=currentCanvasState()?.w;
+  const {inspectManuscript}=await import('./publishing/ManuscriptImport.js');
+  const plan=await inspectManuscript(file);
+  if(!form.isConnected||actor!==state.user?.id)return;
+  pendingManuscript={plan,actor,project,uploaded:new Map(),draftId:crypto.randomUUID()};
+  openModal(importPreview(plan,{canAppend:!!project,mode:project?.editorMode}),'wide');
+}
+
+function buildImportedPages(plan,mode,work,uploaded){
+  const result=[];
+  if(plan.cover&&mode==='book'){
+    const cover=makeCanvasPage('cover',esc(plan.title),esc(work.author));
+    const asset=uploaded.get(plan.cover);
+    Object.assign(cover.canvas.background,{image:asset.url,assetPath:asset.storagePath,storagePath:asset.storagePath,fit:'cover'});
+    result.push(cover);
+  }
+  for(const chapter of plan.chapters){
+    const sheet=makeCanvasPage();
+    delete sheet.label;
+    sheet.chapter={id:crypto.randomUUID(),title:chapter.title,level:1};
+    const body=sheet.canvas.objects[0];
+    if(plan.layout){
+      sheet.paper=normalizePaper(plan.layout.paper);
+      const {left,right,top,bottom}=plan.layout.margins;
+      Object.assign(body,{x:left,y:top,w:PAGE_CANVAS_W-left-right,h:PAGE_CANVAS_H-top-bottom});
+    }
+    assignPageText(sheet,body,readImportedDocument(chapter.html,uploaded));
+    result.push(...measureStudioSheet(sheet,work));
+  }
+  return result;
+}
+
+async function applyManuscriptImport(form){
+  const pending=pendingManuscript;
+  if(!pending||pending.actor!==state.user?.id)return;
+  const {plan,actor,project,uploaded}=pending;
+  const fields=new FormData(form);
+  const append=!plan.backup&&fields.get('destination')==='append';
+  const mode=(plan.backup?.editorMode||fields.get('mode'))==='book'?'book':'document';
+  if(append&&(!project||currentCanvasState()?.w!==project||project.editorMode!==mode)){
+    throw new Error('Откройте текущий проект в выбранной раскладке, чтобы добавить листы');
+  }
+  const work=append?project:blankStudioWork('work',mode,pending.draftId,plan.title);
+  for(const [key,file] of plan.images){
+    if(pendingManuscript!==pending||actor!==state.user?.id)return;
+    if(!uploaded.has(key))uploaded.set(key,await uploadStudioAsset(file,work.draftId,actor));
+  }
+  if(pendingManuscript!==pending||!form.isConnected||actor!==state.user?.id)return;
+  if(plan.backup){
+    const {restoreBackup}=await import('./publishing/PortableBackup.js');
+    const restored=restoreBackup(plan.backup,uploaded,value=>textSnapshot(readTextDocument(value)));
+    if(pendingManuscript!==pending||actor!==state.user?.id)return;
+    Object.assign(work,restored,{creationType:'work',editorMode:mode,authorId:actor,author:state.user.name,version:'0.1'});
+  }else{
+    const imported=buildImportedPages(plan,mode,work,uploaded);
+    work.mediaLibrary.push(...uploaded.values());
+    if(append){
+      const sheets=workPages(work);
+      const target=sheets.length;
+      closeModal();editorRoot.splice(target,0,imported,{index:target});return;
+    }
+    work[mode==='book'?'bookPages':'documentPages']=imported;
+    work.summary=String(plan.summary||'');
+    work.language=String(plan.language||'ru');
+    if(plan.cover)work.cover=uploaded.get(plan.cover).url;
+  }
+  closeModal();openNewStudioWork(work);
+}
+async function openManuscriptExport(){
+  const work=captureStudioDraft();
+  if(!work)return;
+  const {warningsFor}=await import('./publishing/ExportMarkup.js');
+  if(currentCanvasState()?.w===work)openModal(exportForm(work,warningsFor(work,'docx')));
+}
+
+function loadWorkImageForExport(actor){
+  const supported=new Set(['image/png','image/jpeg','image/gif','image/webp']);
+  return async ({url,path})=>{
+    if(state.user?.id!==actor)throw new Error('Учётная запись изменилась');
+    const source=path?await signWorkAsset(path,actor):url;
+    const parsed=new URL(source,location.origin);
+    if(!['http:','https:'].includes(parsed.protocol))throw new Error('Недопустимый адрес иллюстрации');
+    const response=await fetch(parsed,{credentials:'omit',referrerPolicy:'no-referrer'});
+    const mime=response.headers.get('content-type')?.split(';')[0];
+    if(!response.ok||!supported.has(mime))throw new Error('Не удалось прочитать иллюстрацию. Проверьте доступ к файлу.');
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    if(bytes.length>12_000_000)throw new Error('Иллюстрация превышает 12 МБ');
+    return {bytes,mime};
+  };
+}
+
+async function downloadManuscript(form){
+  const work=captureStudioDraft();
+  if(!work)return;
+  const actor=state.user?.id;
+  const format=new FormData(form).get('format');
+  const snapshot=structuredClone(work);
+  const loadImage=loadWorkImageForExport(actor);
+  if(format==='pdf'){
+    const {preparePrint}=await import('./publishing/PrintLayout.js');
+    const area=await preparePrint(snapshot,{
+      render:(sheet,index)=>pages.renderPageComposition(sheet,snapshot,{variant:'reader',number:index+1}),
+      finishComposition:attachCanvasWrapProxies,loadImage
+    });
+    if(!form.isConnected||actor!==state.user?.id){area.dispatchEvent(new globalThis.Event('dispose'));return;}
+    window.print();
+    return;
+  }
+  const {exportManuscript}=await import('./publishing/ManuscriptExport.js');
+  const file=await exportManuscript(snapshot,format,loadImage);
+  if(!form.isConnected||actor!==state.user?.id)return;
+  const download=document.createElement('a');
+  const url=URL.createObjectURL(file);
+  download.href=url;download.download=file.name;
+  document.body.append(download);download.click();download.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30_000);
+  closeModal();
+}
+
+function openStudioStatistics(){
+  const work=currentCanvasState()?.w;
+  if(!work)return;
+  const stats=manuscriptStats(work,plainObjectText);
+  const days=Object.entries(work.writingStats?.days||{}).sort(([a],[b])=>b.localeCompare(a)).slice(0,30);
+  const mode=work.editorMode;
+  const figures=[
+    ['Слова',stats.words],['Символы с пробелами',stats.chars],['Символы без пробелов',stats.withoutSpaces],
+    ['Листы',stats.pages],['Главы и подглавы',stats.chapters],['Абзацы',stats.paragraphs],
+    ['Средний объём главы',`${stats.averageChapter} слов`],['Чтение',`около ${stats.minutes} мин`]
+  ];
+  openModal(`<h2>Статистика рукописи</h2><dl class="publishing-summary">${figures.map(([label,value])=>`<dt>${label}</dt><dd>${value}</dd>`).join('')}</dl>
+    <form id="studioStatsForm" class="publishing-form">
+      <label>Скорость чтения, слов в минуту<input type="number" name="speed" min="50" max="1500" value="${stats.speed}" required></label>
+      <label>Цель по словам<input type="number" name="goal" min="0" step="1" value="${stats.goal}" required></label>
+      ${stats.goal?`<label>Прогресс ${stats.words} из ${stats.goal}<progress value="${Math.min(stats.words,stats.goal)}" max="${stats.goal}"></progress></label>`:''}
+      <button type="submit" class="primary">Сохранить параметры</button>
+    </form><h3>Изменение числа слов при наборе</h3>
+    ${days.length?`<ul class="publishing-chapters">${days.map(([day,entry])=>`<li>${esc(day)} · ${Number(entry[mode])||0}</li>`).join('')}</ul>`:'<p>История набора появится после редактирования текста.</p>'}`,'wide');
+}
+
+function saveStudioStatistics(form){
+  const work=currentCanvasState()?.w;
+  if(!work)return;
+  const fields=new FormData(form);
+  work.writingStats={...work.writingStats,speed:Number(fields.get('speed')),goal:Number(fields.get('goal'))};
+  scheduleStudioAutosave(work);
+  openStudioStatistics();
+}
+
 function cleanIdentifier(method,value){
   const raw=String(value||'').trim();
   if(method==='phone')return raw.replace(/[\s()\-]/g,'');
@@ -1673,6 +1873,9 @@ app.addEventListener('click',withOperation(async e=>{
     catch(error){notify(`Не удалось поделиться: ${error.message}`);}
     return;
   }
+  if(action==='studio-statistics'){openStudioStatistics();return;}
+  if(action==='studio-export'){await openManuscriptExport();return;}
+  if(action==='studio-import'){openManuscriptImport();return;}
   if(action==='new-work'){update(s=>{s.ui.selectedStudioWorkId='__new__';s.ui.createDraftType=null;s.ui.bookPageIndex=0;s.ui.bookViewMode=false;s.ui.bookSpreadIndex=0;},{persist:false});render();return;}
   if(action==='set-create-type'){update(s=>s.ui.createDraftType=el.dataset.type||null,{persist:false});render();return;}
   if(action==='start-create-project') return startCreateProject(el.dataset.type||'work',el.dataset.mode||'document');
@@ -1755,12 +1958,23 @@ app.addEventListener('click',withOperation(async e=>{
 }));
 
 
-app.addEventListener('change',e=>{
+app.addEventListener('change',async e=>{
+  if(e.target.matches('#manuscriptExportForm [name="format"]')){
+    const work=currentCanvasState()?.w;
+    const element=e.target.form.querySelector('[data-export-warnings]');
+    const {warningsFor}=await import('./publishing/ExportMarkup.js');
+    if(work&&element.isConnected)element.innerHTML=exportWarnings(warningsFor(work,e.target.value));
+    return;
+  }
   const sel=e.target.closest('.word-command-select'); if(!sel)return;
   execEditorCommand(sel.dataset.command,sel.value);
 });
 
 app.addEventListener('submit',withOperation(async e=>{
+  if(e.target.id==='studioStatsForm'){e.preventDefault();saveStudioStatistics(e.target);return;}
+  if(e.target.id==='manuscriptExportForm'){e.preventDefault();await downloadManuscript(e.target);return;}
+  if(e.target.id==='manuscriptFileForm'){e.preventDefault();await reviewManuscript(e.target);return;}
+  if(e.target.id==='manuscriptImportForm'){e.preventDefault();await applyManuscriptImport(e.target);return;}
   if(e.target.id==='studioMoveObjectForm'){e.preventDefault();moveCanvasObject(new FormData(e.target));}
   if(e.target.id==='studioCropForm'){e.preventDefault();cropCanvasImage(new FormData(e.target));}
   if(e.target.id==='studioSearchForm'){e.preventDefault();handleStudioSearch('studio-search-next');}

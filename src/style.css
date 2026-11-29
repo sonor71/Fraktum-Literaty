@@ -766,3 +766,21 @@ button[aria-busy="true"]::after{content:' …'}
 .page-composition[data-sheet-overflow]:not([data-sheet-overflow="1"]) .canvas-text-object[data-role=body] .canvas-text-content{overflow:visible}
 .studio-measurement-sheet{position:fixed;width:760px;left:-2000px;top:0;visibility:hidden;pointer-events:none}
 .studio-measurement-sheet>.page-composition{width:760px;animation:none}
+.publishing-form{display:grid;gap:.8rem}
+.publishing-form input,.publishing-form textarea,.publishing-form select{min-width:0;max-width:100%}
+.publishing-form button{justify-self:start}
+.publishing-summary{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.5rem 1rem;margin-block:1rem}
+.publishing-summary dd{margin:0;overflow-wrap:anywhere}
+.publishing-chapters,.publishing-warnings{max-height:14rem;overflow:auto;overflow-wrap:anywhere}
+.publishing-warnings{color:#f3ca85}
+.studio-import-button{width:100%;margin:.2rem 0 .6rem}
+.studio-print-area{position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none}
+.studio-print-sheet>.page-composition{width:100%;height:100%;animation:none}
+@media print{
+  html:has(.studio-print-area),body:has(.studio-print-area){margin:0!important;padding:0!important;background:#fff;min-height:0}
+  body:has(>.studio-print-area)>:not(.studio-print-area){display:none!important}
+  .studio-print-area{position:static;visibility:visible;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .studio-print-sheet{position:relative;break-after:page;break-inside:avoid;margin:0;padding:0;overflow:hidden}
+  .studio-print-sheet:last-child{break-after:auto}
+  .studio-print-sheet>.page-composition{border:none;border-radius:0;box-shadow:none}
+}

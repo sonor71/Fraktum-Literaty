@@ -40,7 +40,7 @@ export function studioRibbon({tab='home',documentMode=false,zoom=100}={}){
       ${action('studio-review-publish','Открыть оценку отрывка')}`],
     ['view','Вид',`${action('studio-fullscreen','Полный экран')}${action('studio-focus','Режим концентрации')}
       ${action('studio-toggle-outline','Страницы и главы')}${action('studio-focus-media','Свойства')}
-      ${action('preview-studio-sheet','Предпросмотр листа')}
+      ${action('preview-studio-sheet','Предпросмотр листа')}${action('studio-statistics','Статистика')}
       <label class="studio-zoom">Масштаб <select aria-label="Масштаб документа" data-studio-zoom>${[50,75,90,100,110,125,150,175,200].map(value=>`<option ${value===zoom?'selected':''} value="${value}">${value}%</option>`).join('')}</select></label>`]
   ];
   return `<div class="word-ribbon studio-ribbon-v2"><div class="word-tabs" role="tablist" aria-label="Инструменты">${tabs.map(([id,label])=>

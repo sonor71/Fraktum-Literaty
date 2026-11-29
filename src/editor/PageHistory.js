@@ -25,7 +25,7 @@ export function createPageHistory({readContext,apply,onChange,limit=100}){
       if(past.length>limit)past.shift();
     }
     future=[];
-    onChange();
+    onChange(group&&patch.before.length===1&&patch.after.length===1?{pageIndex:patch.index,before:patch.before[0],after:patch.after[0]}:null);
   }
   function travel(source,target,side,current){
     const entry=source.pop();

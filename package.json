@@ -26,6 +26,9 @@
     "@tiptap/extension-table": "3.35.1",
     "@tiptap/pm": "3.35.1",
     "@tiptap/starter-kit": "3.35.1",
-    "fflate": "0.8.3"
+    "diff": "9.0.0",
+    "docx": "9.16.2",
+    "fflate": "0.8.3",
+    "marked": "18.3.0"
   }
 }

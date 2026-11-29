@@ -6,7 +6,8 @@ const variants=[
   {words:10_000,pages:50},
   {words:50_000,pages:250},
   {words:60_000,pages:300},
-  {words:100_000,pages:500}
+  {words:100_000,pages:500},
+  {words:200_000,pages:1000}
 ];
 const verifyReload=process.argv.includes('--recovery');
 const baseDate='2026-11-29T10:00:00Z';
@@ -130,5 +131,5 @@ async function measure({words,pages}){
 }
 
 try{
-  for(const variant of (verifyReload?[variants.at(-1)]:variants))console.log(JSON.stringify(await measure(variant)));
+  for(const variant of (verifyReload?[variants[3]]:process.argv.includes('--huge')?[variants.at(-1)]:variants))console.log(JSON.stringify(await measure(variant)));
 }finally{await harness.close();}

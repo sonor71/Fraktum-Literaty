@@ -6,7 +6,7 @@ const STUDIO_TAGS=new Set(['H4','H5','H6','TABLE','TBODY','THEAD','TFOOT','TR','
 const STUDIO_STYLE=new Set(['margin-bottom','padding-left','text-indent','min-width','height','text-decoration','font-weight','font-style']);
 const DROP_TAGS=new Set(['SCRIPT','STYLE','IFRAME','OBJECT','EMBED','SVG','MATH','TEMPLATE','NOSCRIPT']);
 const STUDIO_ATTRIBUTES={
-  IMG:['data-work-asset'], DIV:['data-studio-break','aria-label'], SUP:['data-studio-note','aria-label'], SPAN:['data-studio-size'],
+  IMG:['data-work-asset'], DIV:['data-studio-break','aria-label'], SUP:['data-studio-note','aria-label'], SPAN:['data-studio-size','data-studio-import-image'],
   TD:['colspan','rowspan','colwidth','data-colwidth'], TH:['colspan','rowspan','colwidth','data-colwidth'],
   COL:['width'], OL:['start','type'], FONT:['face','size','color']
 };
