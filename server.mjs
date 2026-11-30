@@ -7,7 +7,7 @@ import {createRuntimeConfig,loadEnvironment,serializeRuntimeConfig} from './scri
 const root=path.dirname(fileURLToPath(import.meta.url));
 const environment=loadEnvironment(root);
 const runtimeConfig=createRuntimeConfig(environment);
-const studioBundles=bundleStudio(root);
+const studioBundles=bundleStudio(root,{deferCommunication:true});
 const collaborationOrigin=runtimeConfig.VITE_COLLABORATION_URL?new URL(runtimeConfig.VITE_COLLABORATION_URL).origin:'';
 const communicationOrigin=runtimeConfig.VITE_COMMUNICATION_URL||'';
 const loopbackMedia=communicationOrigin.startsWith('http:')?'ws://127.0.0.1:* ws://localhost:*':'';
@@ -19,7 +19,13 @@ http.createServer((req,res)=>{
   try{rel=decodeURIComponent(new URL(req.url||'/',`http://${req.headers.host}`).pathname);}
   catch{res.writeHead(400,{'Content-Type':'text/plain; charset=utf-8'});res.end('Invalid URL');return;}
   if(studioBundles.has(rel)){
-    res.setHeader('Content-Type','text/javascript; charset=utf-8');res.end(studioBundles.get(rel));return;
+    const bundle=studioBundles.get(rel);
+    try{
+      const source=typeof bundle==='function'?bundle():bundle;
+      if(typeof bundle==='function')studioBundles.set(rel,source);
+      res.setHeader('Content-Type','text/javascript; charset=utf-8');res.end(source);
+    }catch(error){console.error('Could not build module:',rel,error.message);res.writeHead(500);res.end('Module unavailable');}
+    return;
   }
   if(rel==='/runtime-config.js'){
     res.setHeader('Content-Type','text/javascript; charset=utf-8');res.setHeader('Cache-Control','no-store, max-age=0');res.end(serializeRuntimeConfig(runtimeConfig));return;

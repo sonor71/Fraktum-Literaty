@@ -5,10 +5,11 @@ import {communityDatabase,clubSettings,people,legacyClub} from '../helpers/commu
 const [owner,reader,outsider]=people.map(person=>person.id);
 const denied=error=>error.code==='42501';
 const id=()=>crypto.randomUUID();
+let db;
+test.before(async()=>{db=await communityDatabase({wiki:true,bots:true});});
+test.after(async()=>{await db?.close();});
 
-test('formats preserve old clubs and enforce invitation capacity, author badge and publication rules',async t=>{
-  const db=await communityDatabase();
-  t.after(()=>db.close());
+test('formats preserve old clubs and enforce invitation capacity, author badge and publication rules',async()=>{
   const flood=id(),community=id(),fandom=id(),secret='a'.repeat(64),nextCode='c'.repeat(64);
   assert.equal((await db.get(reader,legacyClub)).format,'community');
   await assert.rejects(db.save(reader,id(),{...clubSettings('false-author'),author_space:true}),denied);
@@ -28,6 +29,10 @@ test('formats preserve old clubs and enforce invitation capacity, author badge a
   await db.rpc(reader,'flood_pass',['redeem',null,{secret}]);
   await db.rpc(reader,'flood_pass',['redeem',null,{secret}]);
   await assert.rejects(db.rpc(outsider,'flood_pass',['redeem',null,{secret}]),denied);
+  const revokedCode='d'.repeat(64);
+  const revoked=await db.rpc(owner,'flood_pass',['create',flood,{secret:revokedCode,uses:1,hours:1}]);
+  await db.rpc(owner,'flood_pass',['revoke',flood,{id:revoked.id}]);
+  await assert.rejects(db.rpc(outsider,'flood_pass',['redeem',null,{secret:revokedCode}]),denied);
   await db.admin(async sql=>{
     for(let i=0;i<98;i++){
       const uid=id();
@@ -52,9 +57,7 @@ test('formats preserve old clubs and enforce invitation capacity, author badge a
   assert.equal((await db.read(outsider,fandom,'feed')).items.length,1);
 });
 
-test('voice seats limit admission and track permissions independently of text chat',async t=>{
-  const db=await communityDatabase();
-  t.after(()=>db.close());
+test('voice seats limit admission and track permissions independently of text chat',async()=>{
   const flood=id(),channel=id(),group=id();
   await db.acting(owner,async sql=>{
     await sql.query("insert into public.lit_conversations(id,conversation_type,title,created_by) values($1,'group','Клуб',$2)",[group,owner]);
@@ -86,9 +89,7 @@ test('voice seats limit admission and track permissions independently of text ch
   assert.equal(rows.find(row=>row.actor===contenders[0]).eligible,false);
 });
 
-test('wiki keeps proposals private, checks expected revisions and restores with history',async t=>{
-  const db=await communityDatabase({wiki:true});
-  t.after(()=>db.close());
+test('wiki keeps proposals private, checks expected revisions and restores with history',async()=>{
   const fandom=id(),make=(actor,action,data={})=>db.rpc(actor,'wiki',[fandom,action,data]);
   await db.save(owner,fandom,{...clubSettings('star-fandom'),format:'fandom'});
   await db.member(reader,fandom,'join');
@@ -115,9 +116,7 @@ test('wiki keeps proposals private, checks expected revisions and restores with 
   assert.equal((await db.admin(sql=>sql.query("select count(*)::int from public.lit_notifications where kind='wiki_review'"))).rows[0].count,3);
 });
 
-test('bots keep separate identities, obey channel access, receive persisted events and lose revoked tokens',async t=>{
-  const db=await communityDatabase({bots:true});
-  t.after(()=>db.close());
+test('bots keep separate identities, obey channel access, receive persisted events and lose revoked tokens',async()=>{
   const club=id(),app=id(),hash='a'.repeat(64),closed=id(),msg=id();
   const portal=(actor,action,data={})=>db.rpc(actor,'bot_portal',[action,data]);
   const request=(action,data={})=>db.admin(async sql=>(await sql.query('select lit_private.bot_request($1,$2,$3) result',[hash,action,data])).rows[0].result);
@@ -162,14 +161,12 @@ test('bot REST and Gateway authenticate, resume by ack, enforce channel permissi
   const {once}=await import('node:events');
   const {WebSocket}=await import('ws');
   const {botApi,botHash}=await import('../../server/communication/BotGateway.js');
-  const db=await communityDatabase({bots:true});
-  t.after(()=>db.close());
   const flood=id(),app=id(),token='frk_bot_'+'1'.repeat(64),message=id();
   await db.save(owner,flood,{...clubSettings('gateway-flood'),format:'flood'});
   const channel=(await db.read(owner,flood,'chat')).channel;
   const portal=(action,body)=>db.rpc(owner,'bot_portal',[action,body]);
   await portal('save',{app,name:'Шлюз событий'});await portal('create_bot',{app});await portal('token',{app,hash:botHash(token)});
-  const bot=(await portal('mine'))[0].bot;
+  const bot=(await portal('mine')).find(item=>item.id===app).bot;
   await portal('install',{bot,club:flood,channels:[channel],scopes:['read','write']});
   const gateway=botApi((hash,operation,body)=>db.admin(async sql=>(await sql.query(
     'select lit_private.bot_request($1,$2,$3) result',[hash,operation,body])).rows[0].result));
@@ -208,9 +205,7 @@ test('bot REST and Gateway authenticate, resume by ack, enforce channel permissi
   assert.equal((await request('channels',{club:flood})).status,401);
 });
 
-test('messenger actions are scoped to current membership and preserve replies and projects',async t=>{
-  const db=await communityDatabase();
-  t.after(()=>db.close());
+test('messenger actions are scoped to current membership and preserve replies and projects',async()=>{
   const conversation=id(),otherConversation=id(),original=id(),reply=id(),foreign=id();
   const cmd=(actor,action,data={})=>db.acting(actor,async sql=>(await sql.query(
     'select public.lit_messenger_command($1,$2,$3) result',[conversation,action,data])).rows[0].result);
@@ -251,7 +246,6 @@ test('the welcome, poll, spam and recommendation examples use the actual bot end
   const {join}=await import('node:path');
   const {setTimeout:delay}=await import('node:timers/promises');
   const {botApi,botHash}=await import('../../server/communication/BotGateway.js');
-  const db=await communityDatabase({bots:true});
   const dir=await mkdtemp(join(tmpdir(),'fraktum-bot-examples-'));
   const club=id(),app=id(),token='frk_bot_'+'2'.repeat(64),open=async()=>(await db.read(owner,club,'chat')).channel;
   const portal=(action,body)=>db.rpc(owner,'bot_portal',[action,body]);
@@ -265,7 +259,6 @@ test('the welcome, poll, spam and recommendation examples use the actual bot end
     for(const socket of sockets.clients)socket.terminate();
     sockets.close();
     await new Promise(resolve=>service.close(resolve));
-    await db.close();
     await rm(dir,{recursive:true,force:true});
   });
   await new Promise(resolve=>service.listen(0,'127.0.0.1',resolve));
@@ -275,7 +268,7 @@ test('the welcome, poll, spam and recommendation examples use the actual bot end
   await portal('create_bot',{app});
   await portal('token',{app,hash:botHash(token)});
   for(const name of ['poll','vote','recommend'])await portal('command',{app,name,description:name});
-  await portal('install',{bot:(await portal('mine'))[0].bot,club,channels:[channel],scopes:['read','write','interaction','moderate']});
+  await portal('install',{bot:(await portal('mine')).find(item=>item.id===app).bot,club,channels:[channel],scopes:['read','write','interaction','moderate']});
   const catalogue=join(dir,'catalogue.json');
   await writeFile(catalogue,JSON.stringify([{title:'Книга о море',author:'Тестовый автор',genre:'приключения'}]));
   function run(mode){

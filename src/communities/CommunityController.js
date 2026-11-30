@@ -6,7 +6,6 @@ import {booksView,channelForm,chatMessageHTML,chatView,curateForm,entryForm,even
   projectsView,repliesView,reportForm,roleForm,rosterView,textEditForm,topicForm} from './CommunitySections.js';
 
 import {mountBotPortal} from './BotPortal.js';
-import {mountWiki} from './Wiki.js';
 import {floodPassForm,redeemFloodForm,voiceForm,voiceView,noticeForm} from './CommunicationSections.js';
 
 const fieldsOf=form=>new FormData(form);
@@ -93,6 +92,8 @@ export function mountCommunity(root,api,{navigate,platformWorks,verified=false,o
         status();return;
       }
       if(section==='wiki'){
+        const {mountWiki}=await import('./Wiki.js');
+        if(disposed||revision!==loadRevision)return;
         closeWiki?.();
         closeWiki=mountWiki(body,{api,club,entry,images:node=>api.images(node,assetCache)});
         status();return;
