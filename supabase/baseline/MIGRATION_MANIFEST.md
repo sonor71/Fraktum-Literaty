@@ -14,3 +14,4 @@ The canonical in-repository history currently starts at the additive v0.19 bound
 - 20261027113527 conversation creator INSERT RETURNING / creator-or-member SELECT policies (production hotfix reconciliation)
 - 20261129174211 Studio drafts with compare-and-swap, transactional publication and taxonomy, private work assets, excerpt and review APIs
 - 20261129220016 private immutable Studio checkpoints and version-specific full-review acceptance
+- 20261130131218 collaborative Studio authority, project membership, private anchored threads and durable CRDT logs
