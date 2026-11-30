@@ -18,3 +18,15 @@ The canonical in-repository history currently starts at the additive v0.19 bound
 - 20261130135617 Literary community metadata, roles, invitations, membership receipts and channel isolation
 - 20261130135852 community entries, replies, anonymous polls, existing messenger channels, reports and private media
 - 20261130140320 published edition references, literary events and separately authorized Studio links
+
+### Communication v0.25
+
+Добавлять по порядку после v0.24. Сверяйте реальные таблицы, политики и RPC. При применении через Management API имена файлов и номера записей могут различаться.
+
+- `20261130194510_communication_spaces.sql` — форматы, авторский значок, приватные коды, лимит флудов.
+- `20261130194512_communication_voice.sql` — роли сервиса, голосовые каналы, допуск по членству и десять мест.
+- `20261130194514_fandom_wiki.sql` — редакции, категории, предложения и права на вложения Wiki.
+- `20261130195838_literary_bot_api.sql` — боты, права установок, события и отдельная роль сервиса.
+- `20261130200831_communication_chat_tools.sql` — действия мессенджера, категории фандомов и уведомления.
+
+[Применение на отдельном стенде](../../CALL_DEPLOYMENT.md)
