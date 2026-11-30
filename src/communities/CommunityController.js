@@ -5,6 +5,9 @@ import {catalogue,clubEmpty,clubHeader,clubSettingsForm,manage,previewSettings,r
 import {booksView,channelForm,chatMessageHTML,chatView,curateForm,entryForm,eventForm,eventsView,feedView,inviteForm,projectForm,
   projectsView,repliesView,reportForm,roleForm,rosterView,textEditForm,topicForm} from './CommunitySections.js';
 
+import {mountBotPortal} from './BotPortal.js';
+import {floodPassForm,redeemFloodForm,voiceForm,voiceView,noticeForm} from './CommunicationSections.js';
+
 const fieldsOf=form=>new FormData(form);
 const split=value=>String(value||'').split(',').map(part=>part.trim()).filter(Boolean);
 const uuid=()=>crypto.randomUUID();
@@ -16,14 +19,15 @@ const confirmation={
   cancel:'Отменить событие?',unlink:'Убрать связь с рукописью?'
 };
 
-export function mountCommunity(root,api,{navigate,platformWorks}){
-  const {address,section='overview',entry,reply}=root.dataset;
+export function mountCommunity(root,api,{navigate,platformWorks,verified=false,onVoiceJoin}){
+  const {address,section='overview',entry,reply,portal}=root.dataset;
+  if(portal)return mountBotPortal(root,api);
   const directory=!address;
-  const catalog={tab:'recommend',query:'',category:'',sort:'popular',offset:0};
+  const catalog={format:'community',ownership:'all',tab:'recommend',query:'',category:'',sort:'popular',offset:0};
   const view={query:'',role:'',sort:section==='discussions'?'active':'new',category:'',offset:0,manageTab:'members'};
   const openReplies=new Map(),commentRows=new Map(),assetCache=new Map(),messageDrafts=new Map();
   let club,data,channel,renderedChannel,headSignature,disposed=false,loadRevision=0,pollTimer,previewUrls=[],chatMode,lastRead='';
-  let repliesBusy=false;
+  let repliesBusy=false,closeWiki,closeBots;
   root.innerHTML='<div data-club-head></div><p data-club-status role="status">Загрузка…</p><div data-club-edit></div><div data-club-section></div>';
   const find=selector=>root.querySelector(selector);
   const status=(text='',error=false)=>{
@@ -53,7 +57,7 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
     const markup=clubHeader(club,section);
     if(markup!==headSignature){headSignature=markup;head.innerHTML=markup;void api.images(head,assetCache);}
   }
-  const readData=()=>({offset:view.offset,...(entry?{id:entry}:{}),sort:view.sort,category:view.category});
+  const readData=()=>({offset:view.offset,...(entry?{id:entry}:{}),sort:view.sort,category:view.category,fandom_kind:view.fandom_kind});
   async function refresh(){
     const revision=++loadRevision;
     try{
@@ -69,7 +73,7 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
       }
       const current=await api.get(address);
       if(disposed||revision!==loadRevision)return;
-      club=current;renderHead();
+      club=current;root.dataset.format=club.format||'community';renderHead();
       if(!visibility(club,section)){
         body.innerHTML=clubEmpty('Раздел недоступен для текущей роли.');
         status();return;
@@ -82,12 +86,25 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
             .map(id=>routeLink(club.slug,id,sectionNames[id],'','club-link')).join('')+'</div>':''}</div>`;
         status();return;
       }
+      if(section==='bots'){
+        closeBots?.();
+        closeBots=mountBotPortal(body,api,club);
+        status();return;
+      }
+      if(section==='wiki'){
+        const {mountWiki}=await import('./Wiki.js');
+        if(disposed||revision!==loadRevision)return;
+        closeWiki?.();
+        closeWiki=mountWiki(body,{api,club,entry,images:node=>api.images(node,assetCache)});
+        status();return;
+      }
       if(section==='members'||section==='manage'){
         const roster=section==='members'?'members':view.manageTab;
         next=roster==='reports'?await api.section(club.id,'reports',{offset:view.offset}):await api.roster(club.id,roster,view);
       }else if(section==='chat'){
-        next=await api.section(club.id,'chat',{channel,...(entry?{message:entry}:{})});
-      }else next=await api.section(club.id,section,readData());
+        next=await readChat({channel,...(entry?{message:entry}:{})});
+      }else if(section==='voice')next=await api.voice(club.id,'list');
+      else next=await api.section(club.id,section,readData());
       if(disposed||revision!==loadRevision)return;
       data=next;
       renderSection();
@@ -107,6 +124,7 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
       events:()=>eventsView(club,data,view.offset),
       projects:()=>projectsView(club,data,view.offset,api.actor),
       members:()=>rosterView(club,'public',data,view,api.actor),
+      voice:()=>voiceView(club,data,Boolean(onVoiceJoin)),
       manage:()=>rosterView(club,view.manageTab,data,view,api.actor)
     };
     if(section==='chat'){renderChat();return;}
@@ -116,7 +134,8 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
     for(const [id,offset] of openReplies)if(find(`[data-club-replies="${CSS.escape(id)}"]`))void loadReplies(id,offset);
   }
 
-  function chatKey(){return JSON.stringify([data.channel,data.can_send,data.channels.map(item=>[item.id,item.title,item.archived_at,item.unread])]);}
+  function chatKey(){return JSON.stringify([data.channel,data.can_send,data.channels.map(item=>[item.id,item.title,item.category,item.archived_at,item.unread]),
+    data.people?.map(person=>[person.user_id,person.nickname,person.current_status])]);}
   function saveChatDraft(){
     const form=find('[data-club-form="message"]');
     if(form&&renderedChannel)messageDrafts.set(renderedChannel,{body:form.elements.body.value,parent:form.dataset.parent,id:form.dataset.id});
@@ -178,11 +197,16 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
     try{await api.activity(club.id,'chat','read',{channel,id:latest.id});}
     catch{if(lastRead===latest.id)lastRead='';}
   }
+  async function readChat(filters){
+    const packet=await api.section(club.id,'chat',filters);
+    if(club.format==='flood')packet.people=await api.roster(club.id,'members');
+    return packet;
+  }
   async function pollChat(){
     if(disposed||section!=='chat'||!club?.my_role||!channel||view.earlier||repliesBusy)return;
     const selected=channel,revision=loadRevision;
     try{
-      const next=await api.section(club.id,'chat',{channel:selected});
+      const next=await readChat({channel:selected});
       if(disposed||selected!==channel||revision!==loadRevision)return;
       data=next;renderChat();
     }catch(error){
@@ -227,7 +251,15 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
     control.disabled=true;
     try{
       const actions={
-        'new-club':()=>showEditor(clubSettingsForm()),settings:()=>showEditor(clubSettingsForm(club)),
+        'new-club':()=>showEditor(clubSettingsForm(null,catalog.format,verified)),settings:()=>showEditor(clubSettingsForm(club,club.format,verified)),
+        'catalog-format':async()=>{closeEditor();Object.assign(catalog,{format:kind,ownership:'all',tab:kind==='flood'?'mine':'recommend',query:'',offset:0});await refresh();},
+        'redeem-flood':()=>showEditor(redeemFloodForm()),
+        'flood-pass-list':async()=>showEditor(floodPassForm(await api.floodPass('list',club.id))),
+        'revoke-pass':async()=>{if(window.confirm('Отозвать код?')){await api.floodPass('revoke',club.id,{id});showEditor(floodPassForm(await api.floodPass('list',club.id)));}},
+        'club-notices':async()=>showEditor(noticeForm(await api.notices(club.id))),
+        'channel-notices':async()=>showEditor(noticeForm(await api.notices(club.id,channel),channel)),
+        'new-voice':()=>showEditor(voiceForm()),'edit-voice':()=>showEditor(voiceForm(rowFor(id))),
+        'join-voice':()=>onVoiceJoin?.(id,rowFor(id).title),
         'close-editor':closeEditor,
         'preview-settings':()=>{
           for(const url of previewUrls)URL.revokeObjectURL(url);
@@ -342,18 +374,44 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
     status();
     try{
       if(mode==='catalog'){
-        Object.assign(catalog,{query:values.query,category:values.category,sort:values.sort,offset:0});await refresh();return;
+        Object.assign(catalog,{query:values.query,category:values.category,sort:values.sort,ownership:values.ownership,offset:0});await refresh();return;
       }
       if(mode==='feed-filter'||mode==='roster-filter'){Object.assign(view,values,{offset:0});await refresh();return;}
+      if(mode==='redeem-flood'){
+        const saved=await api.floodPass('redeem',null,{secret:values.secret.toLowerCase()});
+        closeEditor();
+        await navigate({page:'community',selectedCommunityId:saved.slug,communitySection:'chat'});
+        return;
+      }
+      if(mode==='flood-pass'){
+        const secret=form.dataset.secret;
+        await api.floodPass('create',club.id,{secret,uses:Number(values.uses),hours:Number(values.hours)});
+        showEditor(floodPassForm(await api.floodPass('list',club.id)));
+        const output=document.createElement('label');
+        output.textContent='Код приглашения';
+        const code=document.createElement('input');code.readOnly=true;code.value=secret;output.append(code);
+        editor.firstElementChild.prepend(output);code.focus();code.select();
+        return;
+      }
+      if(mode==='notices'){
+        await api.notices(club.id,id||null,values.mode);
+        closeEditor();status('Настройки уведомлений сохранены.');return;
+      }
+      if(mode==='voice'){
+        await api.voice(club.id,'save',{id,create:form.dataset.new==='true',title:values.title,category:values.category,position:Number(values.position),
+          read_roles:['owner',...fields.getAll('read_roles')],archived:fields.has('archived')});
+        closeEditor();await refresh();return;
+      }
       if(mode==='settings'){
         const [avatar,banner]=await Promise.all(['avatar','banner'].map(name=>files(fields,name,true,id)));
         const {name,slug,category,language,age_rating,description,rules}=values;
         const saved=await api.save(id,{create:directory,name,slug,category,language,age_rating,description,rules,
+          format:values.format,...(form.elements.author_space?{author_space:fields.has('author_space')}:{}),
           access:values.access||club?.access,genres:split(values.genres),topics:split(values.topics),tags:split(values.tags),
           sections:fields.getAll('section'),avatar_path:avatar[0]||club?.avatar_path||null,banner_path:banner[0]||club?.banner_path||null});
         if(disposed)return;
         closeEditor();
-        if(directory||saved.slug!==club.slug)await navigate({page:'community',selectedCommunityId:saved.slug,communitySection:'overview'});
+        if(directory||saved.slug!==club.slug)await navigate({page:'community',selectedCommunityId:saved.slug,communitySection:saved.format==='flood'?'chat':'overview'});
         else await refresh();
         return;
       }
@@ -371,7 +429,7 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
         const editing=form.dataset.edit;
         const [work,version]=String(values.work||'').split('@');
         const details=editing?{id,body:values.body}:{id,section,type:values.type,title:values.title,body:values.body,category:values.category,
-          link:values.link,work,version,excerpt:values.excerpt,assets:await files(fields,'attachments'),
+          link:values.link,work,version,excerpt:values.excerpt,fandom_kind:values.fandom_kind,assets:await files(fields,'attachments'),
           options:String(values.options||'').split('\n').map(line=>line.trim()).filter(Boolean),multiple:fields.has('multiple'),
           anonymous:fields.has('anonymous'),ends:values.ends?new Date(values.ends).toISOString():null};
         await api.activity(club.id,section,editing?'edit':'create',details);closeEditor();await refresh();return;
@@ -383,7 +441,11 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
       }
       if(mode==='message'){
         repliesBusy=true;
-        await api.activity(club.id,'chat','send',{id,channel,body:values.body,parent:form.dataset.parent||null,assets:await files(fields,'attachments')});
+        const command=club.format!=='community'&&values.body.trim().match(/^[/]([a-z][a-z0-9_-]{1,31})(?:\s+(.*))?$/s);
+        if(command){
+          if(form.dataset.parent||fields.getAll('attachments').some(file=>file.size))throw new Error('Вызов команды нельзя прикрепить к сообщению');
+          await api.interaction(channel,command[1],command[2]||'',id);
+        }else await api.activity(club.id,'chat','send',{id,channel,body:values.body,parent:form.dataset.parent||null,assets:await files(fields,'attachments')});
         form.reset();form.dataset.id=uuid();form.dataset.parent='';messageDrafts.delete(channel);
         view.earlier=false;await refresh();return;
       }
@@ -392,7 +454,7 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
         topic:['discussions','topic',{id,section:'discussions',title:values.title}],
         vote:[section,'vote',{id,choices:fields.getAll('choice').map(Number)}],
         'edit-message':['chat','edit',{id,channel,body:values.body}],
-        channel:['chat','channel',{channel:id,create:form.dataset.new==='true',title:values.title,body:values.body,slow:Number(values.slow)||0,position:values.position||null,
+        channel:['chat','channel',{channel:id,create:form.dataset.new==='true',title:values.title,body:values.body,slow:Number(values.slow)||0,position:values.position||null,category:values.category,
           read_roles:fields.getAll('read_roles'),write_roles:fields.getAll('write_roles'),archived:fields.has('archived')}],
         suggest:['books','suggest',{id,work,version}],
         curate:['books','curate',{id,collection:values.collection,monthly:fields.has('monthly'),pinned:fields.has('pinned')}],
@@ -424,5 +486,5 @@ export function mountCommunity(root,api,{navigate,platformWorks}){
   },true);
   void refresh();
   if(section==='chat')pollTimer=setInterval(()=>void pollChat(),4000);
-  return ()=>{disposed=true;clearInterval(pollTimer);closeEditor();assetCache.clear();};
+  return ()=>{disposed=true;closeWiki?.();closeBots?.();clearInterval(pollTimer);closeEditor();assetCache.clear();};
 }

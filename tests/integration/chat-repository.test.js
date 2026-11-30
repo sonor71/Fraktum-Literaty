@@ -20,8 +20,8 @@ test('Supabase chat adapter uses stable primary IDs and recovers acknowledged wr
     return reply([]);
   };
   const {sendCloudMessage,createCloudGroupConversation,fetchConversationMessages}=await import(`../../src/cloud.js?chat-contract=${Date.now()}`);
-  const rows=await sendCloudMessage('thread','Original body',clientId);
-  assert.equal(rows[0].id,clientId);assert.equal(requests[0].body.id,clientId);
+  const rows=await sendCloudMessage('thread','Original body',clientId,'parent-message');
+  assert.equal(rows[0].id,clientId);assert.equal(requests[0].body.id,clientId);assert.equal(requests[0].body.reply_to,'parent-message');
   assert.equal(requests[1].url.searchParams.get('sender_id'),`eq.${me}`);assert.equal(requests[1].url.searchParams.get('conversation_id'),'eq.thread');
   assert.equal(await createCloudGroupConversation('Team',[me,'peer','peer'],null,clientId),clientId);
   const members=requests.find(request=>request.url.pathname.endsWith('lit_conversation_members'));
@@ -30,5 +30,5 @@ test('Supabase chat adapter uses stable primary IDs and recovers acknowledged wr
   mode='membership-failure';await assert.rejects(createCloudGroupConversation('Team',['peer'],null,clientId),/membership denied/);
   await fetchConversationMessages('thread');
   const get=requests.filter(request=>request.url.pathname.endsWith('lit_messages')).at(-1);
-  assert.equal(get.url.searchParams.get('order'),'created_at.desc');assert.equal(get.url.searchParams.get('limit'),'250');
+  assert.equal(get.url.searchParams.get('order'),'created_at.desc,id.desc');assert.equal(get.url.searchParams.get('limit'),'250');
 });

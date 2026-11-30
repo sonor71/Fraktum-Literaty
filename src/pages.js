@@ -388,6 +388,10 @@ export function communitiesPage(){
   return shell('<section id="communityHost" class="club-space" aria-label="Сообщества"></section>');
 }
 
+export function developerPortal(){
+  return shell('<section id="communityHost" class="club-space" data-portal="bots" aria-label="Портал разработчика"></section>');
+}
+
 export function communityDetail(){
   return shell(`<section id="communityHost" class="club-space" aria-label="Сообщество"
     data-address="${esc(state.ui.selectedCommunityId||'')}" data-section="${esc(state.ui.communitySection||'overview')}"

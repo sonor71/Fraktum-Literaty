@@ -10,7 +10,7 @@ export const people=[
   {id:other,username:'elena',nickname:'Елена Орлова',role:'author'}
 ];
 
-export async function communityDatabase({programs=true}={}){
+export async function communityDatabase({programs=true,communication=true,wiki=false,bots=false}={}){
   const native=process.env.LIT_COMMUNITY_TEST_DATABASE_URL;
   let db;
   if(native){
@@ -38,9 +38,9 @@ export async function communityDatabase({programs=true}={}){
       joined_at timestamptz not null default now(), primary key(community_id,user_id));
     create table public.lit_conversations(id uuid primary key default gen_random_uuid(),conversation_type text not null
       check(conversation_type in ('direct','group','project')),title text,created_by uuid not null references public.lit_profiles(id),
-      work_id uuid references public.lit_works(id),created_at timestamptz not null default now());
+      work_id uuid references public.lit_works(id),created_at timestamptz not null default now(),expires_at timestamptz,archived_at timestamptz);
     create table public.lit_conversation_members(conversation_id uuid references public.lit_conversations(id),user_id uuid references public.lit_profiles(id),
-      role text default 'member',joined_at timestamptz not null default now(),primary key(conversation_id,user_id));
+      role text default 'member', notification_mode text default 'all', sounds_enabled boolean default true, joined_at timestamptz not null default now(),primary key(conversation_id,user_id));
     create table public.lit_messages(id uuid primary key default gen_random_uuid(),conversation_id uuid not null references public.lit_conversations(id),
       sender_id uuid not null references public.lit_profiles(id),body text not null default '',reply_to uuid references public.lit_messages(id),
       created_at timestamptz not null default now(),edited_at timestamptz,metadata jsonb default '{}',is_important bool not null default false,
@@ -64,6 +64,13 @@ export async function communityDatabase({programs=true}={}){
   await db.exec(await migration('20261130135617_literary_community_access'));
   await db.exec(await migration('20261130135852_literary_community_content'));
   if(programs)await db.exec(await migration('20261130140320_literary_community_programs'));
+  if(communication){
+    await db.exec(await migration('20261130194510_communication_spaces'));
+    await db.exec(await migration('20261130194512_communication_voice'));
+  }
+  if(wiki)await db.exec(await migration('20261130194514_fandom_wiki'));
+  if(bots)await db.exec(await migration('20261130195838_literary_bot_api'));
+  if(communication)await db.exec(await migration('20261130200831_communication_chat_tools'));
   let queue=Promise.resolve();
   const isolated=operation=>{
     const pending=queue.then(operation);
@@ -80,7 +87,7 @@ export async function communityDatabase({programs=true}={}){
       return result;
     }catch(error){await db.exec('rollback');throw error;}
   });
-  const names=new Set(['list','get','save','member_change','roster','section','activity','reserve_asset']);
+  const names=new Set(['list','get','save','member_change','roster','section','activity','reserve_asset','spaces','flood_pass','voice','wiki','bot_portal','bot_interaction','notices']);
   const rpc=(actor,name,args)=>acting(actor,async connection=>{
     if(!names.has(name))throw new Error('Invalid test endpoint');
     const query=`select public.lit_community_${name}(${args.map((_,n)=>'$'+(n+1)).join(',')}) result`;

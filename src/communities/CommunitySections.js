@@ -8,6 +8,8 @@ const events={contest:'Конкурс',reading:'Совместное чтени�
   meeting:'Тематическая встреча',assignment:'Творческое задание',author_meeting:'Встреча автора и читателей'};
 const projects={collection:'Сборник',novel:'Совместный роман',journal:'Литературный журнал',universe:'Коллективная вселенная',anthology:'Антология'};
 const acceptMedia='image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm';
+const fandomKinds={fanfic:'Фанфики',fanart:'Фан-арты',theory:'Теории'};
+const canPublish=(club,section)=>canWrite(club)&&(section!=='feed'||club.format!=='community'||admin(club));
 const canWrite=club=>club.can_write&&!club.archived_at;
 const eventStates={scheduled:'Запланировано',finished:'Завершено',cancelled:'Отменено'};
 
@@ -56,6 +58,7 @@ function entryCard(club,section,item,actor){
     <div class="club-meta"><b>${esc(nameOf(item))}</b><time>${esc(date(item.created_at))}</time>${item.pinned?'<span class="club-badge">Закреплено</span>':''}
       ${item.closed?'<span class="club-badge">Закрыто</span>':''}${item.hidden?'<span class="club-badge">Скрыто</span>':''}
       ${item.type==='news'||item.type==='announcement'?`<span class="club-badge accent">${posts[item.type]}</span>`:''}</div>
+    ${item.fandom_kind?`<span class="club-badge accent">${esc(fandomKinds[item.fandom_kind])}</span>`:''}
     ${item.title?`<h2>${routeLink(club.slug,section,item.title,item.id)}</h2>`:''}
     ${item.body?`<p class="club-preserve">${esc(item.body)}</p>`:''}
     ${attachments(item.assets)}${link?`<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a>`:''}
@@ -75,12 +78,13 @@ function entryCard(club,section,item,actor){
 }
 
 export function feedView(club,section,data,state,actor,entry){
-  return `<div class="club-section-head"><h2>${section==='feed'?'Лента сообщества':'Тематические обсуждения'}</h2><div class="club-actions">
-    ${canWrite(club)?button('new-entry',section==='feed'?'Новая публикация':'Новое обсуждение','','primary'):''}
+  return `<div class="club-section-head"><h2>${section==='feed'?(club.format==='fandom'?'Материалы фандома':'Лента сообщества'):'Тематические обсуждения'}</h2><div class="club-actions">
+    ${canPublish(club,section)?button('new-entry',section==='feed'?'Новая публикация':'Новое обсуждение','','primary'):''}
     ${section==='discussions'&&admin(club)&&canWrite(club)?button('new-topic','Добавить категорию'):''}
     ${entry?routeLink(club.slug,section,'Все записи','','club-link'):''}</div></div>
-    ${!entry?`<form data-club-form="feed-filter" class="club-filters"><label>Сортировка<select name="sort">${valueOptions({new:'Новые',old:'Старые',active:'Последняя активность',replies:'Число ответов'},state.sort)}</select></label>
+    ${!entry?`<form data-club-form="feed-filter" class="club-filters"><label>Сортировка<select name="sort">${valueOptions({new:'Новые',old:'Старые',active:'Последняя активность',replies:'Число ответов',popular:'Популярные'},state.sort)}</select></label>
       ${section==='discussions'?`<label>Категория<select name="category"><option value="">Все категории</option>${valueOptions(Object.fromEntries(data.categories.map(category=>[category.id,category.name])),state.category)}</select></label>`:''}
+      ${section==='feed'&&club.format==='fandom'?`<label>Материалы<select name="fandom_kind"><option value="">Все</option>${valueOptions(fandomKinds,state.fandom_kind)}</select></label>`:''}
       <button type="submit">Применить</button></form>`:''}
     <div class="club-stack">${data.items.map(item=>entryCard(club,section,item,actor)).join('')||clubEmpty(entry?'Запись недоступна.':'В этом разделе пока нет записей.')}</div>
     ${entry?'':pagination(state.offset,20,data.items.length)}`;
@@ -91,6 +95,7 @@ export function entryForm(club,section,categories,works,item){
     <h2>${item?'Редактировать запись':section==='discussions'?'Новое обсуждение':'Новая публикация'}</h2>
     ${item?'':`<div class="club-form-grid"><label>Тип<select name="type">${valueOptions(choices)}</select></label>
     <label>Заголовок<input name="title" maxlength="160" ${section==='discussions'?'required':''}></label>
+    ${section==='feed'&&club.format==='fandom'?`<label>Вид материала<select name="fandom_kind"><option value="">Обычный пост</option>${valueOptions(fandomKinds)}</select></label>`:''}
     ${section==='discussions'?'<label>Категория<select name="category"><option value="">Без категории</option>'+
       valueOptions(Object.fromEntries(categories.map(category=>[category.id,category.name])))+'</select></label>':''}</div>`}
     <label>Текст<textarea name="body" rows="5" maxlength="16000">${esc(item?.body)}</textarea></label>
@@ -131,23 +136,26 @@ export function chatView(club,data,model,actor){
   const channels=data.channels;
   const channel=channels.find(item=>item.id===data.channel);
   if(!channel)return `<h2>Чат</h2>${admin(club)&&canWrite(club)?button('new-channel','Новый канал'):''}${clubEmpty('Доступных каналов пока нет.')}`;
-  return `<div class="club-section-head"><h2>Чат сообщества</h2><div class="club-actions">${admin(club)&&canWrite(club)?
+  return `<div class="club-section-head"><h2>${club.format==='flood'?'Текстовые каналы':'Чат сообщества'}</h2><div class="club-actions">${button('channel-notices','Уведомления канала')}${admin(club)&&canWrite(club)?
     button('new-channel','Новый канал')+actionFor('edit-channel','Настроить канал',channel.id):''}</div></div>
-    <div class="club-chat-layout"><nav class="club-channel-list" aria-label="Каналы">${channels.map(item=>button('channel',item.title+
-      (item.unread?` · ${item.unread}`:'')+(item.archived_at?' · архив':''),`${attr('id',item.id)} aria-pressed="${item.id===channel.id}"`)).join('')}</nav>
+    <div class="club-chat-layout ${club.format==='flood'?'flood-chat-layout':''}"><details class="club-sidebar" open><summary>Каналы</summary>
+      <nav class="club-channel-list" aria-label="Каналы">${channels.map(item=>button('channel',(item.category?item.category+' / ':'')+item.title+
+      (item.unread?` · ${item.unread}`:'')+(item.archived_at?' · архив':''),`${attr('id',item.id)} aria-pressed="${item.id===channel.id}"`)).join('')}</nav></details>
     <section class="club-chat-panel">
       <div class="club-section-head"><div><h3>${esc(channel.title)}</h3><p>${esc(channel.description)}</p></div>
         ${data.messages.length>=45?button('chat-earlier','Ранее',`${attr('id',data.messages[0].id)} ${attr('before',data.messages[0].created_at)}`):''}</div>
       <div data-club-messages class="message-stream club-message-stream" role="log" aria-label="Сообщения канала"></div>
       ${data.can_send?`<form data-club-form="message" data-id="${crypto.randomUUID()}" class="club-composer"><label data-club-chat-reply>
         Сообщение<textarea name="body" rows="2" maxlength="6000" placeholder="Сообщение в канал"></textarea></label>
-        ${mediaInput()}<button type="submit" class="primary">Отправить сообщение</button></form>`:''}</section></div>`;
+        ${mediaInput()}<button type="submit" class="primary">Отправить сообщение</button></form>`:''}</section>
+      ${data.people?`<details class="club-sidebar club-flood-people" open><summary>Участники</summary><ul>${data.people.map(person=>
+        `<li>${esc(nameOf(person))}<small>${esc(roles[person.role])}${person.current_status?' · '+esc(person.current_status):''}</small></li>`).join('')}</ul></details>`:''}</div>`;
 }
 export function chatMessageHTML(row,club,actor,rows){
   const mine=actor===row.author_id,staff=manage(club);
   const preview=rows.find(item=>item.id===row.reply_to);
   return `${messageHTML({from:nameOf(row),time:date(row.created_at),text:row.body,mine:false})}
-    ${preview?`<small>Ответ ${esc(nameOf(preview))}</small>`:''}
+    ${row.literary_bot_id?'<span class="club-badge accent">Бот</span>':''}${preview?`<small>Ответ ${esc(nameOf(preview))}</small>`:''}
     ${row.pinned?'<span class="club-badge accent">Закреплено</span>':''}${row.hidden?'<span class="club-badge">Скрыто</span>':''}
     ${attachments(row.assets)}<div class="club-actions">
     ${canWrite(club)&&!row.hidden?actionFor('chat-reply','Ответить',row.id)+button('chat-like',`Нравится · ${row.likes}`,`${attr('id',row.id)} aria-pressed="${row.liked}"`):''}
@@ -163,6 +171,7 @@ export function channelForm(channel){
   return `<form class="club-form" data-club-form="channel" data-id="${channel?.id||crypto.randomUUID()}" ${channel?'':'data-new="true"'}><h2>${channel?'Настроить канал':'Новый канал'}</h2>
     <label>Название<input name="title" required minlength="2" maxlength="100" value="${esc(channel?.title)}"></label>
     <label>Описание<textarea name="body" rows="2" maxlength="1000">${esc(channel?.description)}</textarea></label>
+    <label>Категория<input name="category" maxlength="80" value="${esc(channel?.category)}"></label>
     <div class="club-form-grid"><label>Интервал отправки, секунд<input name="slow" type="number" min="0" max="3600" value="${channel?.slow_seconds||0}"></label>
       <label>Порядок<input name="position" type="number" min="0" value="${channel?.position??''}"></label></div>
     <fieldset><legend>Кто читает</legend>${field('read_roles')}</fieldset><fieldset><legend>Кто пишет</legend>${field('write_roles')}</fieldset>

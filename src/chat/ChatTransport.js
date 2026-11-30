@@ -8,6 +8,7 @@ export class PollingChatTransport {
   fetchThreads(){return this.repository.fetchThreads();}
   fetchMessages(threadId){return this.repository.fetchMessages(threadId);}
   sendMessage(threadId,message){return this.repository.sendMessage(threadId,message);}
+  command(thread,action,data){return this.repository.command(thread,action,data);}
   createGroup(group){return this.repository.createGroup(group);}
   subscribe({getThreadId,onThreads,onMessages,onError}){
     this.unsubscribe();const generation=this.generation;let busy=false;

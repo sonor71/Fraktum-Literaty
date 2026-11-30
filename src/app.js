@@ -47,6 +47,22 @@ import {SupabaseChatRepository} from './chat/SupabaseChatRepository.js';
 import {ModalLifecycle} from './motion/ModalLifecycle.js';
 
 const app=document.querySelector('#app');
+const communicationEndpoint=globalThis.__FRAKTUM_CONFIG__?.VITE_COMMUNICATION_URL;
+let groupCall,groupCallLoading=false;
+const groupCallActive=()=>groupCallLoading||groupCall?.active;
+async function joinGroupCall(scope,id,title,mode){
+  if(activeRtc||callStarting||groupCallActive())throw new Error('Сначала завершите текущий звонок');
+  groupCallLoading=true;
+  const actor=state.user?.id;
+  try{
+    if(!groupCall){
+      const {GroupCall}=await import('./communication/GroupCall.js');
+      groupCall=new GroupCall({endpoint:communicationEndpoint,token:async()=>(await ensureSession())?.access_token,report:showFeedback});
+    }
+    if(!actor||state.user?.id!==actor)return;
+    await groupCall.join(scope,id,title,mode);
+  }finally{groupCallLoading=false;}
+}
 state.collaborationAvailable=Boolean(config.collaborationUrl);
 const modalLifecycle=new ModalLifecycle({root:app,onClose:()=>update(s=>s.ui.modal=null,{persist:false})});
 const chat=new ChatController({transport:new PollingChatTransport(new SupabaseChatRepository({getUser:()=>state.user,getPeople:()=>state.peopleDirectory})),getState:()=>state,update,report:showFeedback});
@@ -142,12 +158,13 @@ function attachCommunity(){
   const host=app.querySelector('#communityHost');
   const actor=state.user?.id;
   if(!host||!actor){detachCommunity();return;}
-  const key=JSON.stringify([actor,host.dataset.address,host.dataset.section,host.dataset.entry,host.dataset.reply]);
+  const key=JSON.stringify([actor,host.dataset.address,host.dataset.section,host.dataset.entry,host.dataset.reply,host.dataset.portal]);
   if(activeCommunity?.key===key){host.replaceWith(activeCommunity.host);return;}
   detachCommunity();
   const close=mountCommunity(host,communityApi(actor),{
     navigate:route=>go(route.page,{route}),
-    platformWorks:()=>state.works
+    platformWorks:()=>state.works,verified:state.user.verified&&state.user.role==='author',
+    onVoiceJoin:communicationEndpoint?(id,title)=>joinGroupCall('voice',id,title,'audio'):null
   });
   activeCommunity={host,key,close};
 }
@@ -165,7 +182,7 @@ function render(){
   activeTextEditor=null;
   if(!authReady){detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
   if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachCommunity();detachCollaboration();workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
-  const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,feedback:pages.feedbackPage};
+  const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,developers:pages.developerPortal,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();
   const previouslyFocused=document.activeElement;
@@ -2210,7 +2227,7 @@ function startCloudPolling(){
 function stopCloudPolling(){chat.clear();clearInterval(incomingCallTimer);clearInterval(notificationsTimer);incomingCallTimer=null;notificationsTimer=null;}
 
 async function pollIncomingCalls(){
-  if(!isCloudAuthenticated()||activeRtc||callStarting||incomingCallPolling)return;
+  if(!isCloudAuthenticated()||activeRtc||groupCallActive()||callStarting||incomingCallPolling)return;
   incomingCallPolling=true;
   try{
     if(pendingIncomingCallId){
@@ -2282,7 +2299,7 @@ async function setupRtc({callId,conversationId,peerId,title,mode,initiator}){
   await session.start();
 }
 async function acceptCloudCall(callId){
-  if(activeRtc||callStarting){notify('Сначала завершите текущий звонок');return;}const attempt={};callStarting=attempt;
+  if(activeRtc||groupCallActive()||callStarting){notify('Сначала завершите текущий звонок');return;}const attempt={};callStarting=attempt;
   try{
     const call=await getCloudCall(callId);if(!call||call.status!=='ringing')throw new Error('Звонок уже завершён');
     const peer=await getConversationPeer(call.conversation_id);pendingIncomingCallId=null;closeModal();
@@ -2335,7 +2352,7 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='cancel-otp'){otpPending=null;render();return;}
   if(action==='resend-otp'){return resendOtp();}
   if(action==='cloud-login'){forceAuthScreen=true;loginMode=true;signupRole=null;otpPending=null;render();return;}
-  if(action==='cloud-logout'){const current=captureStudioDraft();if(current?.recovery)recordStudioDraft(current);for(const timer of studioTimers.values())clearTimeout(timer);studioTimers.clear();stopCloudPolling();if(activeRtc)await finishLocalCall(false);try{await signOut();}finally{update(s=>{s.user=null;s.collaborationProjects=[];s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});workImages.setActor(null);loginMode=true;forceAuthScreen=false;render();}return;}
+  if(action==='cloud-logout'){const current=captureStudioDraft();if(current?.recovery)recordStudioDraft(current);for(const timer of studioTimers.values())clearTimeout(timer);studioTimers.clear();stopCloudPolling();if(activeRtc)await finishLocalCall(false);if(groupCall?.active)await groupCall.close();try{await signOut();}finally{update(s=>{s.user=null;s.collaborationProjects=[];s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});workImages.setActor(null);loginMode=true;forceAuthScreen=false;render();}return;}
   if(action==='back-onboarding'){signupRole=null;otpPending=null;render();return;}
   if(action==='navigate'){if(el.dataset.page==='admin')await refreshAdminData(false);if(el.dataset.page==='feedback')await refreshAuthorFeedback();return go(el.dataset.page);}
   if(action==='toggle-sidebar'){const open=!state.ui.sidebarOpen;update(s=>s.ui.sidebarOpen=open,{persist:false});app.querySelector('.app-shell')?.classList.toggle('sidebar-is-open',open);app.querySelector('.sidebar')?.classList.toggle('open',open);app.querySelector('.sidebar-backdrop')?.classList.toggle('show',open);return;}
@@ -2596,8 +2613,12 @@ async function saveCollaborationGroup(form,fd){
 
 async function startCall(threadId,mode){
   const t=state.chatThreads.find(x=>x.id===threadId); if(!t)return;
-  if(t.type!=='dm'){notify('Реальные групповые звонки пока не включены. Откройте личный чат.');return;}
-  if(activeRtc||callStarting){notify('Сначала завершите текущий звонок');return;}
+  if(t.type!=='dm'){
+    try{await joinGroupCall('group',threadId,t.title,mode);}
+    catch(error){showFeedback(error.message,{kind:'error'});}
+    return;
+  }
+  if(activeRtc||groupCallActive()||callStarting){notify('Сначала завершите текущий звонок');return;}
   const attempt={};callStarting=attempt;
   let attemptedCallId=null;
   try{
