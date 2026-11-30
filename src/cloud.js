@@ -224,6 +224,23 @@ async function uploadMedia(bucket,path,file,actor){
   await parse(res,'Supabase Storage');
 }
 
+export async function uploadCommunityMedia(path,file,actor){
+  return uploadMedia('lit-community-media',path,file,actor);
+}
+
+export async function signCommunityMedia(path,actor){
+  await ensureSession();
+  if(!actor||session?.user?.id!==actor)throw new Error('Учётная запись изменилась');
+  if(!/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\.(png|jpg|webp|gif|mp4|webm)$/.test(path)){
+    throw new Error('Недоступный путь файла');
+  }
+  const response=await fetch(`${SUPABASE_URL}/storage/v1/object/sign/lit-community-media/${path}`,{
+    method:'POST',headers:authHeaders(),body:JSON.stringify({expiresIn:120})
+  });
+  const result=await parse(response,'Supabase Storage');
+  return storageSignedUrl(SUPABASE_URL,result?.signedURL||result?.signedUrl,'lit-community-media');
+}
+
 export async function uploadPublicMedia(bucket,path,file){
   await uploadMedia(bucket,path,file);
   return publicObjectUrl(bucket,path);

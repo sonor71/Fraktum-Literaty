@@ -842,3 +842,77 @@ button[aria-busy="true"]::after{content:' …'}
 .collab-threads h3{margin:.2rem 0}
 .collab-threads blockquote{margin:.4rem 0;padding-inline-start:.7rem;border-inline-start:2px solid var(--gold);white-space:pre-wrap}
 .collab-threads p{white-space:pre-wrap}
+
+/* Literary communities */
+.club-space{max-width:82rem;margin-inline:auto;min-width:0}
+.club-space [hidden]{display:none}
+.club-space [data-club-status]{margin-block:.55rem}
+.club-space [data-club-status]:empty{display:none}
+.club-error{color:#ffaaaa}
+.club-directory-head,.club-section-head{display:flex;align-items:start;justify-content:space-between;gap:.9rem;flex-wrap:wrap}
+.club-directory-head h1,.club-hero h1{margin:0}
+.club-directory-head p,.club-hero p,.club-section-head p{margin:.45rem 0;color:var(--muted)}
+.club-tabs,.club-meta,.club-actions,.club-pager{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem}
+.club-tabs{margin-block:1rem;border-block-end:1px solid var(--line);padding-block-end:.55rem}
+.club-tabs a,.club-link{border:1px solid var(--line);border-radius:.55rem;padding:.4rem .7rem;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
+.club-tabs .active,.club-tabs button[aria-pressed=true],.club-channel-list button[aria-pressed=true]{border-color:var(--gold);background:rgba(212,170,95,.16)}
+.club-filters,.club-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.7rem;align-items:end}
+.club-filters{margin-block:.8rem}
+.club-filters button{justify-self:start}
+.club-card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16.5rem),1fr));gap:.85rem;margin-block:1rem}
+.club-card,.club-entry,.club-form,.club-chat-panel{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:clamp(.65rem,2vw,1.15rem);overflow-wrap:anywhere}
+.club-card{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:.55rem}
+.club-card h2{margin:.1rem 0;font-size:1.25rem}
+.club-card p,.club-card>.club-meta,.club-card>.club-actions{grid-column:1/-1;margin:.1rem 0}
+.club-card .club-actions{align-self:end}
+.club-badge{display:inline-block;padding:.12rem .48rem;border:1px solid var(--line);border-radius:1rem;font-size:.83rem;line-height:1.4}
+.club-badge.accent{color:var(--gold);background:rgba(212,170,95,.08)}
+.club-avatar{position:relative;width:3.5rem;aspect-ratio:1;display:grid;place-items:center;border:1px solid var(--line);
+  border-radius:.85rem;background:#263349;color:#fff;font-weight:700;overflow:hidden;flex:none}
+.club-avatar img{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;z-index:1}
+.club-avatar img:not([src]){visibility:hidden}
+.club-return{display:inline-block;margin-block-end:.9rem}
+.club-hero{overflow:hidden;border:1px solid var(--line);border-radius:.85rem;background:var(--panel)}
+.club-banner{position:relative;width:100%;height:clamp(5rem,17vw,13rem);background:linear-gradient(110deg,#29243c,#172d45 53%,#5b412c)}
+.club-banner img{width:100%;height:100%;position:absolute;inset:0;object-fit:cover}
+.club-banner img:not([src]){visibility:hidden}
+.club-hero-body{display:grid;grid-template-columns:auto 1fr auto;gap:.8rem;padding:clamp(.65rem,2vw,1.25rem);align-items:start}
+.club-hero-body>div{min-width:0}
+.club-hero-body .club-avatar{width:clamp(3.45rem,7.4vw,5.55rem)}
+.club-preview{margin-block:1rem}
+.club-stack,.club-overview{display:grid;gap:.8rem;margin-block:1rem}
+.club-preserve,.club-entry blockquote{white-space:pre-wrap}
+.club-entry h2,.club-entry h3{margin:.4rem 0}
+.club-entry.is-muted{border-style:dashed}
+.club-entry time,.club-replies time{color:var(--muted);font-size:.86rem}
+.club-entry blockquote{margin:.65rem 0;padding-inline-start:.75rem;border-inline-start:2px solid var(--gold)}
+.club-form{margin-block:1rem;scroll-margin-top:4.5rem}
+.club-form label,.club-filters label,.club-composer label{min-width:0}
+.club-form input:not([type=checkbox]),.club-form select,.club-form textarea,.club-filters input,.club-filters select,.club-composer input,.club-composer textarea{width:100%;min-width:0}
+.club-form fieldset,.club-poll fieldset{border:1px solid var(--line);border-radius:.55rem;margin:.65rem 0;padding:.55rem .7rem;min-width:0}
+.club-form fieldset label{display:inline-flex;align-items:center;gap:.35rem;margin-inline-end:.65rem}
+.club-poll{max-width:36rem}
+.club-poll fieldset label{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:.55rem}
+.club-attachments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.55rem;margin-block:.65rem}
+.club-attachments figure{margin:0;min-width:0}
+.club-attachments img,.club-attachments video{width:100%;max-height:24rem;object-fit:contain;border:1px solid var(--line);border-radius:.55rem}
+.club-replies{border-inline-start:2px solid var(--line);padding-inline-start:.75rem;margin-block-start:.8rem}
+.club-replies article{margin-block:.7rem;padding-block-end:.55rem;border-block-end:1px solid var(--line)}
+.club-reply-child{margin-inline-start:.8rem}
+.club-member{display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap;align-items:center}
+.club-member small{display:block;color:var(--muted)}
+.club-chat-layout{display:grid;grid-template-columns:minmax(8rem,14rem) minmax(0,1fr);gap:.75rem;margin-block:.8rem}
+.club-channel-list{display:flex;flex-direction:column;gap:.35rem}
+.club-channel-list button{text-align:start;overflow-wrap:anywhere}
+.club-message-stream{height:clamp(15rem,52dvh,33rem);overflow:auto;padding:.65rem;min-height:0}
+.club-message-stream .message{max-width:min(90%,40rem);min-width:0}
+.club-composer{display:grid;gap:.45rem}
+.club-composer button{justify-self:start}
+
+@media(max-width:640px){
+  .club-hero-body{grid-template-columns:auto 1fr}
+  .club-hero-body>.club-actions{grid-column:1/-1}
+  .club-chat-layout{grid-template-columns:minmax(0,1fr)}
+  .club-channel-list{flex-direction:row;flex-wrap:wrap}
+  .club-message-stream .message{max-width:100%}
+}
