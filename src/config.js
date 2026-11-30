@@ -9,6 +9,7 @@ console.info('[FRAKTUM] Supabase publishable key configured:',Boolean(supabasePu
 export const config=Object.freeze({
   supabaseUrl,
   supabasePublishableKey,
+  collaborationUrl:String(runtime.VITE_COLLABORATION_URL||'').trim(),
   pushPublicKey:String(runtime.VITE_PUSH_PUBLIC_KEY||'').trim(),
   demoEnabled:String(runtime.VITE_ENABLE_DEMO_DATA||'false').toLowerCase()==='true'
 });

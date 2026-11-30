@@ -802,3 +802,43 @@ button[aria-busy="true"]::after{content:' …'}
 .canvas-panel-section .canvas-multi-list label{display:flex;align-items:center;gap:.35rem;overflow-wrap:anywhere}
 .canvas-multi-list input,.canvas-panel-section #canvasKeepRatio{width:auto}
 .sheet-overflow-notice{margin:.3rem auto;padding:.4rem .75rem;background:#382b21;color:#f3d5a1;width:max-content;max-width:100%}
+
+/* Book Studio collaboration */
+.collab-studio{max-width:78rem;margin:auto}
+.collab-tabs,.collab-head,.collab-navigation,.collab-tools,.collab-people{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}
+.collab-tabs{margin-block-end:1rem}
+.collab-head h1{margin:0;min-width:0;overflow-wrap:anywhere}
+.collab-head [role=status]{margin-inline-start:auto;color:var(--muted)}
+#collaborationHost{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:.9rem;padding:clamp(.7rem,2vw,1.4rem)}
+#collaborationHost [hidden]{display:none}
+#collaborationHost [data-collab-error]{color:#f6a5a5;margin-block:.5rem}
+#collaborationHost [data-collab-error]:empty{display:none}
+.collab-navigation{margin-block:.85rem}
+.collab-navigation label{flex:1 1 10rem;min-width:0}
+.collab-navigation select{max-width:100%;width:100%}
+.collab-people{margin-block:.65rem}
+.collab-people button,.collab-person{display:inline-flex;gap:.45rem;align-items:center;min-width:0;overflow-wrap:anywhere}
+.collab-people i{width:1.5rem;height:1.5rem;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--peer-color);color:#17202a;font-style:normal}
+.collab-tools button{padding:.3rem .6rem}
+.collab-editor{padding-block:.75rem;min-width:0}
+.collab-editor .ProseMirror.canvas-text-content{position:relative;inset:auto;max-height:none;min-height:13rem;overflow:visible;padding:1.2rem;
+  background:#fcf7eb;color:#231e1c;font-family:Georgia,serif;font-size:1.05rem;border-radius:.5rem;overflow-wrap:anywhere;container-type:inline-size}
+.collab-media-canvas{position:relative;width:min(100%,20rem);aspect-ratio:760/1080;overflow:hidden;background:#fcf7eb;border-radius:.4rem;isolation:isolate}
+.collab-media-canvas button{position:absolute;padding:0;min-height:0;min-width:0;border:0;touch-action:none}
+.collab-media-canvas button[aria-pressed=true]{outline:3px solid #b88934}
+.collab-media-canvas img{width:100%;height:100%;object-fit:cover;pointer-events:none}
+[data-collab-geometry],[data-collab-export]{display:flex;align-items:end;flex-wrap:wrap;gap:.6rem;margin-block:.8rem}
+[data-collab-geometry] input{width:8rem}
+.collab-projects{padding:0;list-style:none}
+.collab-projects li,[data-collab-invite]{display:flex;flex-wrap:wrap;align-items:center;gap:.55rem;margin-block:.6rem;overflow-wrap:anywhere}
+.collab-studio textarea{width:100%}
+.studio-collab-selection{background:color-mix(in srgb,var(--peer-color) 43%,transparent)}
+.studio-collab-caret{border-left:2px solid var(--peer-color);position:relative;pointer-events:none}
+.studio-collab-caret::after{content:attr(data-peer);position:absolute;bottom:1.1em;left:0;width:max-content;max-width:12rem;background:var(--peer-color);color:#17202a;padding:0 .25rem;
+  font:600 .68rem system-ui;z-index:2}
+
+.collab-threads{display:grid;gap:.7rem}
+.collab-threads article{border:1px solid var(--line);padding:.7rem;border-radius:.5rem;overflow-wrap:anywhere}
+.collab-threads h3{margin:.2rem 0}
+.collab-threads blockquote{margin:.4rem 0;padding-inline-start:.7rem;border-inline-start:2px solid var(--gold);white-space:pre-wrap}
+.collab-threads p{white-space:pre-wrap}

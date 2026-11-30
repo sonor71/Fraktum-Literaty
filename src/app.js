@@ -1,3 +1,4 @@
+import {mountCollaborationPane} from './editor/CollaborationPane.js';
 import {alignedPosition,groupDelta} from './editor/CanvasGeometry.js';
 import {normalizedTextStyle,pageRoles,studioStyles,styleDialog,templates} from './editor/StudioStyles.js';
 import {publicationForm,publicationInput} from './publishing/PublicationView.js';
@@ -14,7 +15,7 @@ import {ANNOTATION_TYPES,FEEDBACK_CATEGORIES} from './data.js';
 import * as pages from './pages.js';
 import {esc,modal,toast} from './ui.js';
 import {showFeedback,withOperation} from './feedback/OperationFeedback.js';
-import {ensureSession,getSession,signOut,getMyProfile,updateMyProfile,fetchPublicFeed,createCloudPost,toggleCloudPostLike,fetchPostComments,createCloudComment,setCloudCommentReaction,isCloudAuthenticated,requestOtp,verifyOtp,createMyProfile,checkServerConnection,findProfileByUsername,getOrCreateDirectConversation,getConversationPeer,createCloudCall,fetchIncomingCalls,getCloudCall,setCloudCallStatus,sendCloudCallSignal,fetchCloudCallSignals,fetchNotifications,markNotificationRead,markAllNotificationsRead,createReport,fetchModerationReports,setModerationReportStatus,requestAuthorVerification,fetchMyVerificationRequests,fetchVerificationRequests,resolveAuthorVerification,fetchCloudLiterature,saveCloudStudioDraft,signWorkAsset,saveCloudReview,setCloudReviewReaction,saveCloudReadingProgress,uploadWorkAsset,publicObjectUrl,fetchDiscoveryCatalogs,fetchMyProfileDetails,replaceMyProfileDetails,uploadProfileMedia,createEvaluationSession,completeEvaluationItem,fetchEvaluationCatalog,createCloudAnnotation,deleteCloudAnnotation,fetchAuthorFeedback} from './cloud.js';
+import {ensureSession,getSession,signOut,getMyProfile,updateMyProfile,fetchPublicFeed,createCloudPost,toggleCloudPostLike,fetchPostComments,createCloudComment,setCloudCommentReaction,isCloudAuthenticated,requestOtp,verifyOtp,createMyProfile,checkServerConnection,findProfileByUsername,getOrCreateDirectConversation,getConversationPeer,createCloudCall,fetchIncomingCalls,getCloudCall,setCloudCallStatus,sendCloudCallSignal,fetchCloudCallSignals,fetchNotifications,markNotificationRead,markAllNotificationsRead,createReport,fetchModerationReports,setModerationReportStatus,requestAuthorVerification,fetchMyVerificationRequests,fetchVerificationRequests,resolveAuthorVerification,fetchCloudLiterature,saveCloudStudioDraft,signWorkAsset,saveCloudReview,setCloudReviewReaction,saveCloudReadingProgress,uploadWorkAsset,publicObjectUrl,fetchDiscoveryCatalogs,fetchMyProfileDetails,replaceMyProfileDetails,uploadProfileMedia,createEvaluationSession,completeEvaluationItem,fetchEvaluationCatalog,createCloudAnnotation,deleteCloudAnnotation,fetchAuthorFeedback,rpc} from './cloud.js';
 import {AssetService} from './editor/AssetService.js';
 import {CallSession,CALL_STATUS_LABELS} from './CallSession.js';
 import {chapterRange,duplicateChapter,duplicatePage,pageLabel} from './editor/StudioStructure.js';
@@ -44,6 +45,7 @@ import {SupabaseChatRepository} from './chat/SupabaseChatRepository.js';
 import {ModalLifecycle} from './motion/ModalLifecycle.js';
 
 const app=document.querySelector('#app');
+state.collaborationAvailable=Boolean(config.collaborationUrl);
 const modalLifecycle=new ModalLifecycle({root:app,onClose:()=>update(s=>s.ui.modal=null,{persist:false})});
 const chat=new ChatController({transport:new PollingChatTransport(new SupabaseChatRepository({getUser:()=>state.user,getPeople:()=>state.peopleDirectory})),getState:()=>state,update,report:showFeedback});
 let signupRole=null;
@@ -109,6 +111,26 @@ document.addEventListener('keydown',event=>{
   if(key==='y'||event.shiftKey)editorRoot.redo();else editorRoot.undo();
 },true);
 
+let closeCollaboration=null,collaborationNode=null,collaborationActor=null;
+function detachCollaboration(){
+  closeCollaboration?.();closeCollaboration=null;collaborationNode=null;collaborationActor=null;
+}
+const listCollaboration=()=>rpc('lit_list_collaboration');
+function attachCollaboration(){
+  const slot=app.querySelector('#collaborationHost');
+  const actor=state.user?.id;
+  if(!slot||!actor){detachCollaboration();return;}
+  if(collaborationNode?.dataset.room===slot.dataset.room&&collaborationActor===actor){slot.replaceWith(collaborationNode);return;}
+  detachCollaboration();
+  collaborationNode=slot;collaborationActor=actor;
+  closeCollaboration=mountCollaborationPane(slot,{
+    actor,url:config.collaborationUrl,token:async()=>{const session=await ensureSession();return session?.user?.id===actor?session.access_token:null;},
+    list:listCollaboration,search:findProfileByUsername,images:root=>workImages.attach(root),
+    open:id=>go('create',{route:{collaborationId:id}}),export:(work,format)=>exportCollaborativeSnapshot(work,format,actor),
+    members:id=>rpc('lit_collaboration_members',{p_project:id}),
+    change:(project,user,action,role=null)=>rpc('lit_change_collaborator',{p_project:project,p_user:user,p_action:action,p_role:role})
+  });
+}
 function render(){
   disconnectReadingProgress?.();
   disconnectReadingProgress=null;
@@ -121,8 +143,8 @@ function render(){
   if(pendingCompositions.size)editorRoot.commit();
   pendingCompositions.clear();
   activeTextEditor=null;
-  if(!authReady){app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
-  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
+  if(!authReady){detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
+  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachCollaboration();workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
   const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();
@@ -152,6 +174,7 @@ function render(){
   }
   workImages.setActor(state.user.id);workImages.attach(app);
   chat.mount();
+  attachCollaboration();
 }
 
 function toggleChatPanel(){
@@ -174,8 +197,8 @@ function reportSyncIssue(context,error){
   showFeedback(`Не удалось синхронизировать ${message}`,{kind:'error'});
 }
 function navigationSnapshot(){
-  const {page,postId,selectedWorkId,selectedStudioWorkId,selectedCommunityId,evaluationWorkId}=state.ui;
-  return {page,postId,selectedWorkId,selectedStudioWorkId,selectedCommunityId,evaluationWorkId};
+  const {page,postId,selectedWorkId,selectedStudioWorkId,selectedCommunityId,evaluationWorkId,collaborationId}=state.ui;
+  return {page,postId,selectedWorkId,selectedStudioWorkId,selectedCommunityId,evaluationWorkId,collaborationId};
 }
 function rememberNavigationScroll(){
   window.history.replaceState({...window.history.state,fraktum:{route:navigationSnapshot(),scroll:{x:window.scrollX,y:window.scrollY}}},'');
@@ -188,7 +211,7 @@ async function go(page,{route={},historyMode='push',scroll={x:0,y:0},restoration
   if(historyMode==='push'&&!restoringNavigationScroll)rememberNavigationScroll();
   const revision=restorationId??++navigationRevision;
   if(restorationId==null){restoringNavigationScroll=false;clearTimeout(navigationScrollTimer);}
-  const next={...navigationSnapshot(),...route,page};
+  const next={...navigationSnapshot(),collaborationId:null,...route,page};
   if(historyMode!=='none')window.history[historyMode==='replace'?'replaceState':'pushState']({fraktum:{route:next,scroll}},'',routeUrl(next));
   if(modalLifecycle.node)await closeModal();
   if(revision!==navigationRevision)return;
@@ -394,6 +417,38 @@ function recordStudioPageChange(work,index){
   work.recovery=record;
   showStudioStatus(work,'Черновик сохранён на этом устройстве');
   return true;
+}
+
+async function enableStudioCollaboration(id){
+  const work=id?state.studioWorks.find(item=>item.id===id):captureStudioDraft();
+  if(!work||!config.collaborationUrl||work.authorId!==state.user?.id||work.creationType==='fragment')return;
+  const project=work.draftId;
+  if(!state.collaborationProjects?.some(item=>item.id===project)){
+    if(hasLegacyRecovery(work))throw new Error('Сначала восстановите старые изображения.');
+    if(!window.confirm('Включить совместную работу? Текст проекта будет храниться в журнале синхронизации. Доступ участники получат после принятия приглашения.'))return;
+    for(const field of ['documentPages','bookPages']){
+      const pages=work[field]||[];
+      const ids=new Set();
+      for(const sheet of pages){
+        if(!sheet.id||ids.has(sheet.id))sheet.id=crypto.randomUUID();
+        ids.add(sheet.id);
+        const objects=new Set();
+        for(const object of sheet.canvas?.objects||[]){
+          if(!object.id||objects.has(object.id))object.id=crypto.randomUUID();
+          objects.add(object.id);
+          if(object.type==='text')assignPageText(sheet,object,readTextDocument(object));
+        }
+      }
+    }
+    work.content=studioPlainText(work);
+    recordStudioDraft(work);
+    const saved=await persistStudioWork(work);
+    if(!saved||work.recovery)throw new Error('Есть более свежие правки. Сохраните их и повторите.');
+    const started=await rpc('lit_start_collaboration',{p_draft:project,p_revision:work.draftRevision});
+    if(started!==project)throw new Error('Сервер не подтвердил переход.');
+    state.collaborationProjects=[...(state.collaborationProjects||[]),{id:project,role:'owner',status:'active'}];
+  }
+  return go('create',{route:{collaborationId:project}});
 }
 
 function captureStudioDraft(){
@@ -1546,6 +1601,27 @@ function loadWorkImageForExport(actor){
   };
 }
 
+async function exportCollaborativeSnapshot(work,format,actor){
+  for(const field of ['documentPages','bookPages']){
+    for(const page of work[field]||[]){
+      for(const object of page.canvas?.objects||[]){
+        if(object.type==='text')assignPageText(page,object,readTextDocument(object));
+      }
+    }
+  }
+  const {exportManuscript}=await import('./publishing/ManuscriptExport.js');
+  const file=await exportManuscript(work,format,loadWorkImageForExport(actor));
+  if(actor!==state.user?.id)return;
+  downloadStudioFile(file);
+}
+function downloadStudioFile(file){
+  const download=document.createElement('a');
+  const url=URL.createObjectURL(file);
+  download.href=url;download.download=file.name;
+  document.body.append(download);download.click();download.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30_000);
+}
+
 async function downloadManuscript(form){
   const work=captureStudioDraft();
   if(!work)return;
@@ -1566,11 +1642,7 @@ async function downloadManuscript(form){
   const {exportManuscript}=await import('./publishing/ManuscriptExport.js');
   const file=await exportManuscript(snapshot,format,loadImage);
   if(!form.isConnected||actor!==state.user?.id)return;
-  const download=document.createElement('a');
-  const url=URL.createObjectURL(file);
-  download.href=url;download.download=file.name;
-  document.body.append(download);download.click();download.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),30_000);
+  downloadStudioFile(file);
   closeModal();
 }
 
@@ -1924,9 +1996,11 @@ async function refreshCloudLiterature(){
   if(!isCloudAuthenticated())return;
   const actor=getSession()?.user?.id, request=++literatureRefresh;
   try{
-    const data=await fetchCloudLiterature();
+    const [data,collaborationProjects]=await Promise.all([fetchCloudLiterature(),
+      config.collaborationUrl?listCollaboration().catch(()=>null):[]]);
     if(getSession()?.user?.id!==actor||request!==literatureRefresh)return;
     state.works=data.works.map(normalizeWork);
+    if(collaborationProjects)state.collaborationProjects=collaborationProjects;
     state.reviews=data.reviews;
     restoreStudioDrafts(data.drafts);
   }catch(err){
@@ -2240,7 +2314,7 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='cancel-otp'){otpPending=null;render();return;}
   if(action==='resend-otp'){return resendOtp();}
   if(action==='cloud-login'){forceAuthScreen=true;loginMode=true;signupRole=null;otpPending=null;render();return;}
-  if(action==='cloud-logout'){const current=captureStudioDraft();if(current?.recovery)recordStudioDraft(current);for(const timer of studioTimers.values())clearTimeout(timer);studioTimers.clear();stopCloudPolling();if(activeRtc)await finishLocalCall(false);try{await signOut();}finally{update(s=>{s.user=null;s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});workImages.setActor(null);loginMode=true;forceAuthScreen=false;render();}return;}
+  if(action==='cloud-logout'){const current=captureStudioDraft();if(current?.recovery)recordStudioDraft(current);for(const timer of studioTimers.values())clearTimeout(timer);studioTimers.clear();stopCloudPolling();if(activeRtc)await finishLocalCall(false);try{await signOut();}finally{update(s=>{s.user=null;s.collaborationProjects=[];s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});workImages.setActor(null);loginMode=true;forceAuthScreen=false;render();}return;}
   if(action==='back-onboarding'){signupRole=null;otpPending=null;render();return;}
   if(action==='navigate'){if(el.dataset.page==='admin')await refreshAdminData(false);if(el.dataset.page==='feedback')await refreshAuthorFeedback();return go(el.dataset.page);}
   if(action==='toggle-sidebar'){const open=!state.ui.sidebarOpen;update(s=>s.ui.sidebarOpen=open,{persist:false});app.querySelector('.app-shell')?.classList.toggle('sidebar-is-open',open);app.querySelector('.sidebar')?.classList.toggle('open',open);app.querySelector('.sidebar-backdrop')?.classList.toggle('show',open);return;}
@@ -2255,6 +2329,9 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='close-modal'){closeModal();return;}
   if(action==='close-modal-local'){closeModal();return;}
   if(action==='switch-role') return switchRole();
+  if(action==='collaboration-inbox')return go('create',{route:{collaborationId:'inbox'}});
+  if(action==='collaboration-leave')return go('create');
+  if(action==='collaboration-start')return enableStudioCollaboration(el.dataset.id);
   if(action==='open-work') return openWork(el.dataset.id);
   if(action==='work-details') return openWorkDetails(el.dataset.id);
   if(action==='start-reading') return openWork(el.dataset.id);
@@ -2787,7 +2864,7 @@ async function bootstrap(){
       else update(s=>s.user=null,{persist:false});
     }
   }else{
-    stopCloudPolling();update(s=>{s.user=null;s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});
+    stopCloudPolling();update(s=>{s.user=null;s.collaborationProjects=[];s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});
   }
   authReady=true;render();await restoreLocation({initial:true});
 }

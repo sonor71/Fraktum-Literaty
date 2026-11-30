@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",
+    "collaboration": "node server/collaboration/main.mjs",
     "preview": "node server.mjs",
     "build": "node build.mjs",
     "lint": "eslint .",
@@ -23,12 +24,17 @@
   },
   "dependencies": {
     "@tiptap/core": "3.35.1",
+    "@tiptap/extension-collaboration": "3.35.1",
     "@tiptap/extension-table": "3.35.1",
     "@tiptap/pm": "3.35.1",
     "@tiptap/starter-kit": "3.35.1",
+    "@tiptap/y-tiptap": "3.3.1",
     "diff": "9.0.0",
     "docx": "9.16.2",
     "fflate": "0.8.3",
-    "marked": "18.3.0"
+    "marked": "18.3.0",
+    "pg": "8.23.1",
+    "ws": "8.23.1",
+    "yjs": "13.6.33"
   }
 }

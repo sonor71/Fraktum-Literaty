@@ -1,5 +1,10 @@
 import {Editor,Extension,Mark,Node,mergeAttributes,getMarkRange,getSchema} from '@tiptap/core';
 import {StarterKit} from '@tiptap/starter-kit';
+import * as Y from 'yjs';
+import Collaboration from '@tiptap/extension-collaboration';
+import {absolutePositionToRelativePosition,relativePositionToAbsolutePosition,ySyncPluginKey,yUndoPluginKey} from '@tiptap/y-tiptap';
+import {collaborationFragment,encodeCollaborationBytes,decodeCollaborationBytes} from './CollaborationClient.js';
+export {createCollaborationClient,collaborationRecovery} from './CollaborationClient.js';
 import {TableKit} from '@tiptap/extension-table';
 import {DOMParser,DOMSerializer,Fragment} from '@tiptap/pm/model';
 import {Transform} from '@tiptap/pm/transform';
@@ -129,7 +134,8 @@ const extensions=()=>[
   StarterKit.configure({link:{openOnClick:false,defaultProtocol:'https',protocols:['http','https'],isAllowedUri:url=>/^(?:https?:\/\/|\/(?!\/))/i.test(url)},undoRedo:false,trailingNode:false}),
   TableKit,TextAppearance,ParagraphAppearance,PageBreak,Footnote,InlineIllustration,CanvasExclusions
 ];
-const schema=getSchema(extensions());
+export const studioTextSchema=getSchema(extensions());
+const schema=studioTextSchema;
 
 function legacyDocument(html,assets){
   const template=document.createElement('template');
@@ -196,11 +202,72 @@ export function textSnapshot(doc){
   return {textDocument:{version:1,doc:doc.toJSON()},html:container.innerHTML,plainText:doc.textBetween(0,doc.content.size,'\n',node=>node.type.name==='footnote'?node.attrs.text:'')};
 }
 
-export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,invalidPaste,initialSelection,history}){
+const peersKey=new PluginKey('collaborationPeers');
+const collaborationUndo=new WeakMap();
+const CollaborationPeers=Extension.create({
+  name:'collaborationPeers',
+  addProseMirrorPlugins(){
+    return [new Plugin({
+      key:peersKey,
+      state:{init:()=>[],apply:(tr,peers)=>tr.getMeta(peersKey)||peers},
+      props:{decorations(state){
+        const sync=ySyncPluginKey.getState(state);
+        if(!sync)return null;
+        const resolve=value=>relativePositionToAbsolutePosition(sync.doc,sync.type,
+          Y.decodeRelativePosition(decodeCollaborationBytes(value)),sync.binding.mapping);
+        const decorations=[];
+        for(const peer of peersKey.getState(state)){
+          let anchor,head;
+          try{anchor=resolve(peer.cursor.anchor);head=resolve(peer.cursor.head);}catch{continue;}
+          if(!Number.isInteger(anchor)||!Number.isInteger(head)||anchor<0||head<0||Math.max(anchor,head)>state.doc.content.size)continue;
+          if(anchor!==head)decorations.push(Decoration.inline(Math.min(anchor,head),Math.max(anchor,head),{
+            class:'studio-collab-selection',style:`--peer-color:${peer.color}`
+          }));
+          decorations.push(Decoration.widget(head,()=>{
+            const caret=document.createElement('span');
+            caret.className='studio-collab-caret';caret.style.setProperty('--peer-color',peer.color);
+            caret.dataset.peer=peer.name;caret.setAttribute('aria-hidden','true');
+            return caret;
+          },{key:peer.id,side:-1}));
+        }
+        return DecorationSet.create(state.doc,decorations);
+      }}
+    })];
+  }
+});
+
+export function collaborationSelection(editor){
+  const {state}=editor;
+  const sync=ySyncPluginKey.getState(state);
+  if(!sync)return null;
+  const encode=pos=>encodeCollaborationBytes(Y.encodeRelativePosition(absolutePositionToRelativePosition(pos,sync.type,sync.binding.mapping)));
+  return {anchor:encode(state.selection.anchor),head:encode(state.selection.head)};
+}
+
+export function collaborationQuote(editor,selection){
+  const sync=ySyncPluginKey.getState(editor.state);
+  if(!sync)return null;
+  const resolve=value=>relativePositionToAbsolutePosition(sync.doc,sync.type,
+    Y.decodeRelativePosition(decodeCollaborationBytes(value)),sync.binding.mapping);
+  try{
+    const from=resolve(selection.anchor),to=resolve(selection.head);
+    if(!Number.isInteger(from)||!Number.isInteger(to)||from===to)return null;
+    return editor.state.doc.textBetween(Math.min(from,to),Math.max(from,to),'\n','\uFFFC');
+  }catch{return null;}
+}
+
+export function showCollaborationPeers(editor,peers){
+  editor.view.dispatch(editor.state.tr.setMeta(peersKey,peers).setMeta('addToHistory',false));
+}
+
+export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,invalidPaste,initialSelection,history,collaboration}){
   let mounted=false;
   const editor=new Editor({
-    element:frame,injectCSS:false,extensions:extensions(),content:readTextDocument(object).toJSON(),
-    editable:!object.locked,
+    element:frame,injectCSS:false,
+    extensions:collaboration?[...extensions(),Collaboration.configure({document:collaboration.doc,field:collaborationFragment,
+      yUndoOptions:{undoManager:collaborationUndo.get(collaboration.doc)}}),CollaborationPeers]:extensions(),
+    ...(collaboration?{}:{content:readTextDocument(object).toJSON()}),
+    editable:!object.locked&&(!collaboration||collaboration.editable),
     editorProps:{
       attributes:{class:'canvas-text-content',spellcheck:'true','aria-label':'Текст страницы'},
       transformPastedHTML:html=>{
@@ -212,6 +279,10 @@ export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,in
         return template.innerHTML;
       },
       handleDOMEvents:{
+        beforeinput:(_view,event)=>{
+          if(collaboration&&event.inputType==='insertText'&&event.data)collaboration.capture(event.data);
+          return false;
+        },
         paste:(_view,event)=>{
           if(![...event.clipboardData?.files||[]].some(file=>file.type.startsWith('image/')))return false;
           // The canvas owns image upload, including project and page ownership.
@@ -225,7 +296,10 @@ export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,in
             event.preventDefault();save();return true;
           }
           if(key==='z'||key==='y'){
-            event.preventDefault();history(key==='y'||event.shiftKey?'redo':'undo');return true;
+            event.preventDefault();
+            const step=key==='y'||event.shiftKey?'redo':'undo';
+            if(collaboration){if(editor.isEditable)editor.commands[step]();}else history(step);
+            return true;
           }
           return false;
         }
@@ -236,7 +310,8 @@ export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,in
     onFocus:({editor:current})=>onFocus(current),
     onSelectionUpdate:({editor:current})=>onSelection(current)
   });
-  editor.view.dom.style.cssText=frame.dataset.textStyle;
+  if(collaboration)collaborationUndo.set(collaboration.doc,yUndoPluginKey.getState(editor.state).undoManager);
+  if(frame.dataset.textStyle)editor.view.dom.style.cssText=frame.dataset.textStyle;
   if(initialSelection)focusText(editor,initialSelection);
   mounted=true;
   return editor;
