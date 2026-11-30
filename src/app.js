@@ -1,3 +1,5 @@
+import {mountCommunity} from './communities/CommunityController.js';
+import {communityApi} from './communities/CommunityApi.js';
 import {mountCollaborationPane} from './editor/CollaborationPane.js';
 import {alignedPosition,groupDelta} from './editor/CanvasGeometry.js';
 import {normalizedTextStyle,pageRoles,studioStyles,styleDialog,templates} from './editor/StudioStyles.js';
@@ -131,6 +133,24 @@ function attachCollaboration(){
     change:(project,user,action,role=null)=>rpc('lit_change_collaborator',{p_project:project,p_user:user,p_action:action,p_role:role})
   });
 }
+let activeCommunity;
+function detachCommunity(){
+  activeCommunity?.close();
+  activeCommunity=null;
+}
+function attachCommunity(){
+  const host=app.querySelector('#communityHost');
+  const actor=state.user?.id;
+  if(!host||!actor){detachCommunity();return;}
+  const key=JSON.stringify([actor,host.dataset.address,host.dataset.section,host.dataset.entry,host.dataset.reply]);
+  if(activeCommunity?.key===key){host.replaceWith(activeCommunity.host);return;}
+  detachCommunity();
+  const close=mountCommunity(host,communityApi(actor),{
+    navigate:route=>go(route.page,{route}),
+    platformWorks:()=>state.works
+  });
+  activeCommunity={host,key,close};
+}
 function render(){
   disconnectReadingProgress?.();
   disconnectReadingProgress=null;
@@ -143,8 +163,8 @@ function render(){
   if(pendingCompositions.size)editorRoot.commit();
   pendingCompositions.clear();
   activeTextEditor=null;
-  if(!authReady){detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
-  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachCollaboration();workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
+  if(!authReady){detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
+  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachCommunity();detachCollaboration();workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
   const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();
@@ -175,6 +195,7 @@ function render(){
   workImages.setActor(state.user.id);workImages.attach(app);
   chat.mount();
   attachCollaboration();
+  attachCommunity();
 }
 
 function toggleChatPanel(){
@@ -197,8 +218,8 @@ function reportSyncIssue(context,error){
   showFeedback(`Не удалось синхронизировать ${message}`,{kind:'error'});
 }
 function navigationSnapshot(){
-  const {page,postId,selectedWorkId,selectedStudioWorkId,selectedCommunityId,evaluationWorkId,collaborationId}=state.ui;
-  return {page,postId,selectedWorkId,selectedStudioWorkId,selectedCommunityId,evaluationWorkId,collaborationId};
+  const {page,postId,selectedWorkId,selectedStudioWorkId,selectedCommunityId,evaluationWorkId,collaborationId,communitySection,communityEntryId,communityReplyId}=state.ui;
+  return {page,postId,selectedWorkId,selectedStudioWorkId,selectedCommunityId,evaluationWorkId,collaborationId,communitySection,communityEntryId,communityReplyId};
 }
 function rememberNavigationScroll(){
   window.history.replaceState({...window.history.state,fraktum:{route:navigationSnapshot(),scroll:{x:window.scrollX,y:window.scrollY}}},'');
@@ -211,7 +232,7 @@ async function go(page,{route={},historyMode='push',scroll={x:0,y:0},restoration
   if(historyMode==='push'&&!restoringNavigationScroll)rememberNavigationScroll();
   const revision=restorationId??++navigationRevision;
   if(restorationId==null){restoringNavigationScroll=false;clearTimeout(navigationScrollTimer);}
-  const next={...navigationSnapshot(),collaborationId:null,...route,page};
+  const next={...navigationSnapshot(),collaborationId:null,communitySection:null,communityEntryId:null,communityReplyId:null,...route,page};
   if(historyMode!=='none')window.history[historyMode==='replace'?'replaceState':'pushState']({fraktum:{route:next,scroll}},'',routeUrl(next));
   if(modalLifecycle.node)await closeModal();
   if(revision!==navigationRevision)return;
@@ -2349,7 +2370,7 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='open-post') return postDialog();
   if(action==='open-notifications'){await refreshNotifications(false);notificationCenter();return;}
   if(action==='notifications-read-all'){await markAllNotificationsRead();await refreshNotifications(false);notificationCenter();return;}
-  if(action==='notification-open'){await markNotificationRead(el.dataset.id);await refreshNotifications(false);closeModal();if(el.dataset.kind==='conversation'&&el.dataset.entity){update(s=>{s.ui.selectedChatId=el.dataset.entity;s.ui.page='messages';},{persist:false});await refreshCloudChats(false);}render();return;}
+  if(action==='notification-open'){await markNotificationRead(el.dataset.id);await refreshNotifications(false);closeModal();if(el.dataset.kind==='community'&&el.dataset.entity)return go('community',{route:{selectedCommunityId:el.dataset.entity,communitySection:'overview'}});if(el.dataset.kind==='conversation'&&el.dataset.entity){update(s=>{s.ui.selectedChatId=el.dataset.entity;s.ui.page='messages';},{persist:false});await refreshCloudChats(false);}render();return;}
   if(action==='report-content') return reportDialog(el.dataset.targetType||'content',el.dataset.targetId||'');
   if(action==='refresh-admin'){await refreshAdminData(true);return;}
   if(action==='moderation-status'){await setModerationReportStatus(el.dataset.id,el.dataset.status);await refreshAdminData(true);return;}
@@ -2444,7 +2465,7 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='recover-draft-copy') return resolveDraftConflict();
   if(action==='evaluate-next'){closeModal();return startEvaluation();}
   if(action==='save-notes') return saveNotes();
-  if(action==='open-community'){update(s=>{s.ui.selectedCommunityId=el.dataset.id;s.ui.page='community';},{persist:false});render();return;}
+  if(action==='open-community')return go('community',{route:{selectedCommunityId:el.dataset.id,communitySection:'overview'}});
   if(action==='analytics'){update(s=>{s.ui.selectedWorkId=el.dataset.id;s.ui.page='analytics';},{persist:false});render();return;}
   if(action==='generate-summary') return generateSummary(el.dataset.id);
   if(action==='font-up'){readerFont=Math.min(26,readerFont+1);render();return;}

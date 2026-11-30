@@ -20,9 +20,9 @@ function attr(value){
   return String(value||'').replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 }
 
-export function storageSignedUrl(root,value){
+export function storageSignedUrl(root,value,bucket='lit-work-assets'){
   const path=String(value||'');
-  if(!path.startsWith('/object/sign/lit-work-assets/')&&!path.startsWith(storagePrefix+'sign/lit-work-assets/')){
+  if(!path.startsWith('/object/sign/'+bucket+'/')&&!path.startsWith(storagePrefix+'sign/'+bucket+'/')){
     throw new Error('Хранилище не вернуло ссылку на изображение');
   }
   return root+(path.startsWith(storagePrefix)?path:'/storage/v1'+path);

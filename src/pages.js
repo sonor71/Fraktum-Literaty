@@ -99,7 +99,7 @@ export function shell(content){
   const author=u.role==='author';
   const serverOnline=!!state.cloud?.serverOnline;
   const nav=[
-    ['home','Главная'],['evaluate','Оценить'],['read','Читать'],['library','Библиотека'],
+    ['home','Главная'],['evaluate','Оценить'],['read','Читать'],['library','Библиотека'],['communities','Сообщества'],
     [author?'create':'notes',author?'Создать':'Мои заметки'],...(author?[['feedback','Обратная связь']]:[]),['messages','Сообщения'],
     ...(u.isAdmin?[['admin','Админ-панель']]:[])
   ];
@@ -385,13 +385,13 @@ export function notesPage(){
 
 
 export function communitiesPage(){
-  return shell(`<div class="page-head"><div><h1>Сообщества</h1><p>Просмотр ранее сохранённых на этом устройстве записей. Облачные сообщества появятся позже.</p></div><button class="primary" disabled title="Облачные сообщества пока недоступны">Создать · Скоро</button></div><div class="community-grid">${state.communities.map(c=>`<article class="card community"><span class="eyebrow">${esc(c.type)} · ${c.privacy==='public'?'открыто':'по заявке'}</span><h2>${esc(c.name)}</h2><p>${esc(c.description)}</p><b>${c.members.toLocaleString('ru-RU')} участников</b><div class="actions"><button data-action="open-community" data-id="${c.id}">Открыть</button><button disabled>Вступить · Скоро</button></div></article>`).join('')}</div>`);
+  return shell('<section id="communityHost" class="club-space" aria-label="Сообщества"></section>');
 }
 
 export function communityDetail(){
-  const c=state.communities.find(x=>x.id===state.ui.selectedCommunityId);
-  if(!c) return communitiesPage();
-  return shell(`<button class="text-btn" data-action="navigate" data-page="communities">← Сообщества</button><div class="page-head"><div><span class="eyebrow">${esc(c.type)}</span><h1>${esc(c.name)}</h1><p>${esc(c.description)}</p></div><button disabled>Участие · Скоро</button></div><div class="tabs"><button disabled>Лента · Скоро</button><button disabled>Обсуждения · Скоро</button><button disabled>Флуд · Скоро</button><button disabled>Работы участников · Скоро</button><button disabled>Участники · Скоро</button></div><section class="card"><p>Эта запись сохранена локально. Публикации и участники пока не синхронизируются.</p></section>`);
+  return shell(`<section id="communityHost" class="club-space" aria-label="Сообщество"
+    data-address="${esc(state.ui.selectedCommunityId||'')}" data-section="${esc(state.ui.communitySection||'overview')}"
+    data-entry="${esc(state.ui.communityEntryId||'')}" data-reply="${esc(state.ui.communityReplyId||'')}"></section>`);
 }
 
 export function messagesPage(){ return shell(messagesContent(state)); }
