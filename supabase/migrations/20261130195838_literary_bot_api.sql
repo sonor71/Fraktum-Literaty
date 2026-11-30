@@ -167,6 +167,9 @@ begin
   elsif p_action='detach' then
     select id into bot from lit_private.bots where app_id=app;
     delete from lit_private.bot_installations where bot_id=bot and club_id=club;
+    if found then
+      insert into lit_private.community_audit(community_id,actor_id,action,target_id) values(club,actor,'bot_detach',bot);
+    end if;
   else raise invalid_parameter_value;
   end if;
   return jsonb_build_object('id',app);
@@ -284,6 +287,9 @@ begin
         and case e.kind when 'INTERACTION_CREATE' then e.bot_id=bot and 'interaction'=any(i.scopes)
           else 'read'=any(i.scopes) end
         and (e.channel_id is null or e.channel_id=any(i.channels) and lit_private.bot_channel(e.club_id,e.channel_id))
+        and (e.kind not in ('MESSAGE_CREATE','MESSAGE_UPDATE','REACTION_ADD') or exists(
+          select from public.lit_messages m where m.id=(e.body->>'id')::uuid and m.conversation_id=e.channel_id
+            and coalesce(m.metadata->>'community_hidden','false')='false'))
       order by e.id limit 50
     ) page;
     return result;

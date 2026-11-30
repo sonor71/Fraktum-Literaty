@@ -10,7 +10,7 @@ create index lit_community_active_size_idx on public.lit_community_members(commu
 
 create function lit_private.verified_space(p_owner uuid,p_marked boolean)
 returns boolean language sql stable set search_path=''
-as $$select p_marked and exists(select 1 from public.lit_profiles where id=p_owner and author_verified is true)$$;
+as $$select p_marked and exists(select 1 from public.lit_profiles where id=p_owner and account_role='author' and author_verified is true)$$;
 revoke all on function lit_private.verified_space(uuid,boolean) from public,anon,authenticated;
 
 create function lit_private.prevent_space_format_change()

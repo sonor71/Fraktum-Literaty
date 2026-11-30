@@ -163,7 +163,7 @@ function attachCommunity(){
   detachCommunity();
   const close=mountCommunity(host,communityApi(actor),{
     navigate:route=>go(route.page,{route}),
-    platformWorks:()=>state.works,verified:state.user.verified,
+    platformWorks:()=>state.works,verified:state.user.verified&&state.user.role==='author',
     onVoiceJoin:communicationEndpoint?(id,title)=>joinGroupCall('voice',id,title,'audio'):null
   });
   activeCommunity={host,key,close};

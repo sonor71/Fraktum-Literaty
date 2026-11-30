@@ -13,6 +13,9 @@ test('formats preserve old clubs and enforce invitation capacity, author badge a
   const flood=id(),community=id(),fandom=id(),secret='a'.repeat(64),nextCode='c'.repeat(64);
   assert.equal((await db.get(reader,legacyClub)).format,'community');
   await assert.rejects(db.save(reader,id(),{...clubSettings('false-author'),author_space:true}),denied);
+  await db.admin(sql=>sql.query('update public.lit_profiles set author_verified=true where id=$1',[reader]));
+  await assert.rejects(db.save(reader,id(),{...clubSettings('false-author'),author_space:true}),denied);
+  await db.admin(sql=>sql.query('update public.lit_profiles set author_verified=false where id=$1',[reader]));
   await db.admin(sql=>sql.query('update public.lit_profiles set author_verified=true where id=$1',[owner]));
   await db.save(owner,flood,{...clubSettings('quiet-flood'),format:'flood',author_space:true});
   await db.save(owner,community,{...clubSettings('author-page'),format:'community'});
@@ -135,7 +138,8 @@ test('bots keep separate identities, obey channel access, receive persisted even
   assert.equal((await db.get(owner,club)).members,1);
   assert.deepEqual((await request('channels',{club})).map(row=>row.id),[open]);
   await assert.rejects(request('messages',{club,channel:closed}),denied);
-  await db.act(owner,club,'chat','send',{id:id(),body:'Сообщение для канала',channel:open});
+  const publicMessage=id();
+  await db.act(owner,club,'chat','send',{id:publicMessage,body:'Сообщение для канала',channel:open});
   await db.act(owner,club,'chat','send',{id:id(),body:'Секрет',channel:closed});
   await db.rpc(owner,'bot_interaction',[open,'reading','фэнтези',id()]);
   await request('send',{club,channel:open,id:msg,text:'Ответ бота'});
@@ -150,6 +154,11 @@ test('bots keep separate identities, obey channel access, receive persisted even
   assert.deepEqual(events.map(event=>event.kind),['MESSAGE_CREATE','INTERACTION_CREATE','MESSAGE_CREATE']);
   assert.ok(events.every(event=>event.body.text!=='Секрет'&&event.channel_id===open));
   assert.deepEqual(await request('events',{after:events.at(-1).id,kinds:['MESSAGE_CREATE']}),[]);
+  await db.act(owner,club,'chat','hide',{id:publicMessage,channel:open,reason:'Скрыть из выдачи'});
+  const replay=await request('events',{after:'0',kinds:['MESSAGE_CREATE','MESSAGE_DELETE']});
+  assert.equal(replay.filter(event=>event.body.id===publicMessage).length,1);
+  assert.equal(replay.find(event=>event.body.id===publicMessage).kind,'MESSAGE_DELETE');
+  assert.equal(replay.find(event=>event.body.id===publicMessage).body.text,null);
   await portal(owner,'uninstall',{bot,club});
   await assert.rejects(request('channels',{club}),denied);
   await portal(reader,'revoke',{app});
