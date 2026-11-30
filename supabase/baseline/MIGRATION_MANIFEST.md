@@ -15,3 +15,6 @@ The canonical in-repository history currently starts at the additive v0.19 bound
 - 20261129174211 Studio drafts with compare-and-swap, transactional publication and taxonomy, private work assets, excerpt and review APIs
 - 20261129220016 private immutable Studio checkpoints and version-specific full-review acceptance
 - 20261130131218 collaborative Studio authority, project membership, private anchored threads and durable CRDT logs
+- 20261130135617 Literary community metadata, roles, invitations, membership receipts and channel isolation
+- 20261130135852 community entries, replies, anonymous polls, existing messenger channels, reports and private media
+- 20261130140320 published edition references, literary events and separately authorized Studio links
