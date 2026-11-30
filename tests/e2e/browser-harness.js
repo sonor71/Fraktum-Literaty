@@ -184,10 +184,10 @@ async function availablePort(){
   return port;
 }
 
-export async function createBrowserHarness(){
-  const port=await availablePort(),baseURL=`http://127.0.0.1:${port}`;
+export async function createBrowserHarness({environment={},port:requestedPort}={}){
+  const port=requestedPort||await availablePort(),baseURL=`http://127.0.0.1:${port}`;
   let serverOutput='';
-  const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:String(port),VITE_SUPABASE_URL:BACKEND_ORIGIN,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_browser_regression'},stdio:['ignore','pipe','pipe']});
+  const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:String(port),VITE_SUPABASE_URL:BACKEND_ORIGIN,VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_browser_regression',...environment},stdio:['ignore','pipe','pipe']});
   server.stdout.on('data',data=>{serverOutput+=data;});
   server.stderr.on('data',data=>{serverOutput+=data;});
   let browser;

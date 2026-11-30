@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as Y from 'yjs';
+import {createCollaborationStore} from '../../server/collaboration/store.js';
+import {openBlock} from '../../server/collaboration/model.js';
+import {collaborationDatabase,author,collaborator,outsider,collaborationProject,sampleBlock,asset,unused,sample} from '../helpers/collaboration-database.js';
+
+test('PostgreSQL isolates collaborative drafts, serializes access changes and makes operation receipts durable',async t=>{
+  const db=await collaborationDatabase();
+  t.after(db.close);
+  await db.save(author,0);
+  await assert.rejects(db.start(author,0),error=>error.code==='PT409');
+  await assert.rejects(db.start(collaborator,1),error=>error.code==='42501');
+  const confirmed=structuredClone(sample);
+  confirmed.documentPages[0].canvas.objects.push({type:'image',assetPath:asset});
+  await db.save(author,1,confirmed);
+  assert.equal(await db.start(author,2),collaborationProject);
+  await assert.rejects(db.save(author,2),error=>error.code==='PT409');
+  const store=createCollaborationStore(db.pool,{compactEvery:2});
+  await assert.rejects(store.enter(collaborationProject,outsider),{code:'access'});
+  await db.change(author,collaborator,'invite','coauthor');
+  assert.equal((await db.call(collaborator,'lit_list_collaboration'))[0].status,'invited');
+  await assert.rejects(store.enter(collaborationProject,collaborator),{code:'access'});
+  await assert.rejects(db.change(outsider,collaborator,'accept'),error=>error.code==='42501');
+  await db.change(collaborator,collaborator,'accept');
+  await assert.rejects(db.change(collaborator,collaborator,'role','owner'),error=>error.code==='42501');
+  await db.acting(collaborator,async sql=>{
+    await assert.rejects(sql.query('select * from lit_private.collab_receipts'),error=>error.code==='42501');
+  });
+  await db.acting(collaborator,async sql=>{
+    const {rows}=await sql.query("select name from storage.objects where bucket_id='lit-work-assets'");
+    assert.deepEqual(rows,[{name:asset}]);
+    assert.ok(!rows.some(row=>row.name===unused));
+  });
+  const room=await store.enter(collaborationProject,collaborator);
+  assert.equal(room.role.role,'coauthor');
+  assert.doesNotMatch(JSON.stringify(room.layout),/Приватный сюжет владельца|Ветер у маяка/);
+  const seed=room.blocks.get(sampleBlock);
+  const {data}=await store.state(collaborationProject,collaborator,sampleBlock,seed);
+  const left=openBlock(data),right=openBlock(data);
+  t.after(()=>{left.destroy();right.destroy();});
+  const makeEdit=(doc,value)=>{
+    const before=Y.encodeStateVector(doc);
+    doc.getXmlFragment('content').get(0).get(0).insert(0,value);
+    return Buffer.from(Y.encodeStateAsUpdate(doc,before));
+  };
+  const a=makeEdit(left,'Мария. '),b=makeEdit(right,'Иван. ');
+  const id=crypto.randomUUID();
+  assert.equal((await store.update(collaborationProject,author,sampleBlock,seed,id,a)).revision,1);
+  assert.equal((await store.update(collaborationProject,collaborator,sampleBlock,seed,crypto.randomUUID(),b)).revision,2);
+  assert.deepEqual(await store.update(collaborationProject,author,sampleBlock,seed,id,a),{revision:1,empty:true});
+  await assert.rejects(store.update(collaborationProject,author,sampleBlock,seed,id,b),{code:'invalid'});
+  const newStore=createCollaborationStore(db.pool);
+  const fresh=await newStore.state(collaborationProject,collaborator,sampleBlock,seed);
+  const merged=openBlock(fresh.data);
+  t.after(()=>merged.destroy());
+  assert.match(merged.getXmlFragment('content').toString(),/Мария/);
+  assert.match(merged.getXmlFragment('content').toString(),/Иван/);
+  const invalid=new Y.Doc();
+  t.after(()=>invalid.destroy());
+  invalid.getMap('foreign').set('extra','Unrelated payload');
+  await assert.rejects(store.update(collaborationProject,collaborator,sampleBlock,seed,crypto.randomUUID(),Y.encodeStateAsUpdate(invalid)),{code:'invalid-update'});
+  assert.equal((await store.access(collaborationProject,author)).revision,2);
+  await db.change(author,collaborator,'role','observer');
+  await assert.rejects(store.update(collaborationProject,collaborator,sampleBlock,seed,crypto.randomUUID(),b),{code:'read-only'});
+  await db.change(author,collaborator,'remove');
+  await assert.rejects(store.state(collaborationProject,collaborator,sampleBlock,seed),{code:'access'});
+  assert.deepEqual(await db.call(collaborator,'lit_list_collaboration'),[]);
+  await db.acting(collaborator,async sql=>{
+    assert.deepEqual((await sql.query("select name from storage.objects where bucket_id='lit-work-assets'")).rows,[]);
+  });
+});

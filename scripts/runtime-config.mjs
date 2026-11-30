@@ -9,7 +9,8 @@ export const PUBLIC_RUNTIME_KEYS = [
   'VITE_TURN_URL',
   'VITE_TURN_USERNAME',
   'VITE_TURN_CREDENTIAL',
-  'VITE_RTC_DEBUG'
+  'VITE_RTC_DEBUG',
+  'VITE_COLLABORATION_URL'
 ];
 
 function cleanValue(value) {
@@ -78,6 +79,14 @@ export function createRuntimeConfig(environment) {
     if(config.VITE_TURN_URL.split(/[\s,]+/).filter(Boolean).some(url=>!/^turns?:[^\s/?]+(?::\d+)?(?:\?transport=(?:udp|tcp))?$/i.test(url))){
       throw new Error('Invalid VITE_TURN_URL: expected turn: or turns: URLs');
     }
+  }
+  if(config.VITE_COLLABORATION_URL){
+    const endpoint=new URL(config.VITE_COLLABORATION_URL);
+    if(endpoint.username||endpoint.password||endpoint.search||endpoint.hash||
+       (endpoint.protocol!=='wss:'&&!(endpoint.protocol==='ws:'&&['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname)))){
+      throw new Error('VITE_COLLABORATION_URL requires WSS outside localhost');
+    }
+    config.VITE_COLLABORATION_URL=endpoint.href.replace(/\/$/,'');
   }
   return config;
 }
