@@ -13,8 +13,8 @@ export function decodeCollaborationBytes(text){
   return Uint8Array.from(globalThis.atob(text),character=>character.charCodeAt(0));
 }
 
-function localOperations(storage,scope,kind){
-  const prefix=scope+kind+':';
+function localOperations(storage,scope){
+  const prefix=scope+'pending:';
   const rows=[];
   for(let i=0;i<storage.length;i++){
     const key=storage.key(i);
@@ -28,22 +28,23 @@ function localOperations(storage,scope,kind){
 }
 
 export function collaborationRecovery(actor,project,storage=localStorage){
-  return localOperations(storage,baseScope(actor,project),'recovery').map(operation=>operation.text).filter(Boolean).join('\n');
-}
-
-export function collaborationHasPending(actor,project,storage=localStorage){
-  return localOperations(storage,baseScope(actor,project),'pending').length>0;
+  return localOperations(storage,baseScope(actor,project)).filter(operation=>operation.recovery)
+    .map(operation=>operation.text).filter(Boolean).join('\n');
 }
 
 export function createCollaborationClient({url,actor,project,token,storage=localStorage,onRoom,onBlock,onRole,onPresence,onStatus,onRevoked,onGeometry,onThreads}){
   const scope=baseScope(actor,project);
   const key=operation=>scope+'pending:'+operation.id;
-  const pending=localOperations(storage,scope,'pending');
+  const pending=localOperations(storage,scope).filter(operation=>!operation.recovery);
   const docs=new Map(),requests=new Map();
   let current=null,desired=null,opening=null,active=null,confirmedRole=null,sequence=0,retry=0,timer,ws;
   let closed=false,ready=false,sending=null,typed='',storageError=false;
   const endpoint=new URL(url);
   endpoint.pathname=endpoint.pathname.replace(/\/$/,'')+'/collaboration/'+project;
+  function preventUnprotectedExit(event){
+    if(storageError&&pending.length){event.preventDefault();event.returnValue='';}
+  }
+  window.addEventListener('beforeunload',preventUnprotectedExit);
   function status(value){onStatus?.(storageError?'storage-error':value);}
   function send(value){
     if(ws?.readyState!==globalThis.WebSocket.OPEN)return false;
@@ -85,11 +86,11 @@ export function createCollaborationClient({url,actor,project,token,storage=local
   function quarantine(){
     for(const operation of pending.splice(0)){
       try{
-        if(operation.text)storage.setItem(scope+'recovery:'+operation.id,JSON.stringify({
-          id:operation.id,text:operation.text,at:operation.at,order:operation.order
+        if(operation.text)storage.setItem(key(operation),JSON.stringify({
+          id:operation.id,text:operation.text,at:operation.at,order:operation.order,recovery:true
         }));
-        storage.removeItem(key(operation));
-      }catch{storageError=true;pending.push(operation);}
+        else storage.removeItem(key(operation));
+      }catch{storageError=true;}
     }
   }
   function resetDocs(){
@@ -235,6 +236,7 @@ export function createCollaborationClient({url,actor,project,token,storage=local
     cursor(block,selection){if(ready&&active===block)send({type:'cursor',block,...selection});},
     close(){
       closed=true;clearTimeout(timer);ws?.close();resetDocs();
+      window.removeEventListener('beforeunload',preventUnprotectedExit);
       for(const id of requests.keys())finishRequest(id,null,'Проект закрыт.');
     }
   };

@@ -19,11 +19,12 @@ export function mountCollaborationPane(root,api){
   const project=root.dataset.room;
   let client,editor,layout,permission,activeBlock,self,people=[],activeImage,drag,threads=[],presenceMarkup='',threadRequest=0,historyBefore=null,mode='documentPages',index=0,disposed=false;
   const positions=new Map();
+  let lastLocalCursor='',lastPeerCursors=null;
   const find=selector=>root.querySelector(selector);
   const error=message=>{const label=find('[data-collab-error]');if(label)label.textContent=message;};
   const status=value=>{
     const label=find('[data-collab-status]');
-    if(label){label.textContent=statuses[value]||'';label.dataset.collabStatus=value;}
+    if(label&&label.dataset.collabStatus!==value){label.textContent=statuses[value]||'';label.dataset.collabStatus=value;}
   };
   function showRecovery(code,text){
     error(code==='access'?'Доступ к рукописи отозван.':code==='read-only'?'Теперь доступно чтение. Неподтверждённые операции отклонены.':'Сервер отклонил неподтверждённые операции.');
@@ -104,11 +105,17 @@ export function mountCollaborationPane(root,api){
   function announceSelection(){
     if(!editor||!activeBlock)return;
     const selection=collaborationSelection(editor);
-    if(selection)client.cursor(activeBlock,selection);
+    if(!selection)return;
+    const key=selection.anchor+'|'+selection.head;
+    if(lastLocalCursor!==key){lastLocalCursor=key;client.cursor(activeBlock,selection);}
   }
   function decorate(){
-    if(editor)showCollaborationPeers(editor,people.filter(peer=>peer.id!==self&&peer.block===activeBlock&&peer.cursor)
-      .map(peer=>({...peer,color:peerColor(peer.actor)})));
+    if(!editor)return;
+    const peers=people.filter(peer=>peer.id!==self&&peer.block===activeBlock&&peer.cursor);
+    const key=peers.map(peer=>peer.id+':'+peer.cursor.anchor+':'+peer.cursor.head).join('|');
+    if(lastPeerCursors===key)return;
+    lastPeerCursors=key;
+    showCollaborationPeers(editor,peers.map(peer=>({...peer,color:peerColor(peer.actor)})));
   }
   function renderPresence(next){
     people=next;
@@ -147,7 +154,7 @@ export function mountCollaborationPane(root,api){
   }
 
   function mountBlock(block,doc){
-    editor?.destroy();editor=null;activeBlock=block;threadRequest++;renderThreads([]);
+    editor?.destroy();editor=null;activeBlock=block;lastLocalCursor='';lastPeerCursors=null;threadRequest++;renderThreads([]);
     const frame=find('[data-collab-editor]');
     if(!frame)return;
     frame.replaceChildren();
@@ -225,7 +232,7 @@ export function mountCollaborationPane(root,api){
   }
   function roomContent(next,role,identity){
     const first=!layout;
-    layout=next;self=identity;
+    layout=next;self=identity;lastLocalCursor='';
     positions.clear();
     for(const field of ['documentPages','bookPages']){
       for(const [number,page] of layout[field].entries()){

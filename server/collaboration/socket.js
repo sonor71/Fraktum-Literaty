@@ -21,6 +21,13 @@ function emit(peer,message){
   if(peer.ws.bufferedAmount>12*1024*1024){peer.ws.close(1013,'Slow consumer');return;}
   peer.ws.send(JSON.stringify(message));
 }
+function emitPatch(peer,message){
+  if(peer.block!==message.block)return;
+  if(peer.loading){
+    if(peer.loading.length>=32){peer.ws.close(1013,'Subscription changed too quickly');return;}
+    peer.loading.push(message);
+  }else emit(peer,message);
+}
 function requireBlock(peer,block){
   const seed=peer.blocks?.get(block);
   if(!seed)throw new CollaborationError('invalid');
@@ -108,11 +115,13 @@ export function attachCollaborationSocket(server,{store,authenticate,origin,maxP
       if(message.block!==null){
         const seed=requireBlock(peer,message.block);
         const vector=message.vector?bytes(message.vector,16_384):undefined;
-        const {data,role}=await store.state(peer.project,peer.actor,message.block,seed,vector);
-        if(peer.revoked||peer.closed)return;
-        peer.role=role;
-        peer.block=message.block;
-        emit(peer,{type:'initial',id:message.id,block:peer.block,data:Buffer.from(data).toString('base64'),role});
+        // Subscribe before reading the checkpoint, then replay overlapping commits in wire order.
+        peer.block=message.block;peer.loading=[];
+        const {data}=await store.state(peer.project,peer.actor,message.block,seed,vector);
+        if(!await refresh(peer))return;
+        emit(peer,{type:'initial',id:message.id,block:peer.block,data:Buffer.from(data).toString('base64'),role:peer.role});
+        const buffered=peer.loading;peer.loading=null;
+        for(const patch of buffered)emitPatch(peer,patch);
       }
       presence(peer.project);
       return;
@@ -127,7 +136,7 @@ export function attachCollaborationSocket(server,{store,authenticate,origin,maxP
       if(!result.empty){
         const receivers=[...(projects.get(peer.project)||[])].filter(other=>other!==peer&&other.block===message.block);
         await Promise.all(receivers.map(async other=>{
-          if(await refresh(other))emit(other,{type:'patch',block:message.block,data:message.data,revision:result.revision});
+          if(await refresh(other))emitPatch(other,{type:'patch',block:message.block,data:message.data,revision:result.revision});
         }));
       }
       return;
@@ -156,7 +165,7 @@ export function attachCollaborationSocket(server,{store,authenticate,origin,maxP
       const receivers=[...(projects.get(peer.project)||[])].filter(other=>other.block===block);
       await Promise.all(receivers.map(async other=>{
         if(!await refresh(other))return;
-        if(result.data)emit(other,{type:'patch',block,data:result.data,revision:result.revision});
+        if(result.data)emitPatch(other,{type:'patch',block,data:result.data,revision:result.revision});
         emit(other,{type:'threads-changed',block});
       }));
       return;

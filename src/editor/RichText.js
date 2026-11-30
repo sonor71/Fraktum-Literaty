@@ -2,9 +2,9 @@ import {Editor,Extension,Mark,Node,mergeAttributes,getMarkRange,getSchema} from 
 import {StarterKit} from '@tiptap/starter-kit';
 import * as Y from 'yjs';
 import Collaboration from '@tiptap/extension-collaboration';
-import {absolutePositionToRelativePosition,relativePositionToAbsolutePosition,ySyncPluginKey} from '@tiptap/y-tiptap';
+import {absolutePositionToRelativePosition,relativePositionToAbsolutePosition,ySyncPluginKey,yUndoPluginKey} from '@tiptap/y-tiptap';
 import {collaborationFragment,encodeCollaborationBytes,decodeCollaborationBytes} from './CollaborationClient.js';
-export {createCollaborationClient,collaborationRecovery,collaborationHasPending} from './CollaborationClient.js';
+export {createCollaborationClient,collaborationRecovery} from './CollaborationClient.js';
 import {TableKit} from '@tiptap/extension-table';
 import {DOMParser,DOMSerializer,Fragment} from '@tiptap/pm/model';
 import {Transform} from '@tiptap/pm/transform';
@@ -203,6 +203,7 @@ export function textSnapshot(doc){
 }
 
 const peersKey=new PluginKey('collaborationPeers');
+const collaborationUndo=new WeakMap();
 const CollaborationPeers=Extension.create({
   name:'collaborationPeers',
   addProseMirrorPlugins(){
@@ -263,7 +264,8 @@ export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,in
   let mounted=false;
   const editor=new Editor({
     element:frame,injectCSS:false,
-    extensions:collaboration?[...extensions(),Collaboration.configure({document:collaboration.doc,field:collaborationFragment}),CollaborationPeers]:extensions(),
+    extensions:collaboration?[...extensions(),Collaboration.configure({document:collaboration.doc,field:collaborationFragment,
+      yUndoOptions:{undoManager:collaborationUndo.get(collaboration.doc)}}),CollaborationPeers]:extensions(),
     ...(collaboration?{}:{content:readTextDocument(object).toJSON()}),
     editable:!object.locked&&(!collaboration||collaboration.editable),
     editorProps:{
@@ -308,7 +310,8 @@ export function mountRichText(frame,object,{onChange,onFocus,onSelection,save,in
     onFocus:({editor:current})=>onFocus(current),
     onSelectionUpdate:({editor:current})=>onSelection(current)
   });
-  editor.view.dom.style.cssText=frame.dataset.textStyle;
+  if(collaboration)collaborationUndo.set(collaboration.doc,yUndoPluginKey.getState(editor.state).undoManager);
+  if(frame.dataset.textStyle)editor.view.dom.style.cssText=frame.dataset.textStyle;
   if(initialSelection)focusText(editor,initialSelection);
   mounted=true;
   return editor;

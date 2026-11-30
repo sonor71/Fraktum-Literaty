@@ -45,6 +45,7 @@ import {SupabaseChatRepository} from './chat/SupabaseChatRepository.js';
 import {ModalLifecycle} from './motion/ModalLifecycle.js';
 
 const app=document.querySelector('#app');
+state.collaborationAvailable=Boolean(config.collaborationUrl);
 const modalLifecycle=new ModalLifecycle({root:app,onClose:()=>update(s=>s.ui.modal=null,{persist:false})});
 const chat=new ChatController({transport:new PollingChatTransport(new SupabaseChatRepository({getUser:()=>state.user,getPeople:()=>state.peopleDirectory})),getState:()=>state,update,report:showFeedback});
 let signupRole=null;

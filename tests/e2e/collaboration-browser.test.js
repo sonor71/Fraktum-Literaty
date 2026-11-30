@@ -105,6 +105,8 @@ test('two browser sessions converge across editing, restart, offline recovery an
   if(process.env.FRAKTUM_COLLAB_SCREENSHOTS==='1'){
     await fs.mkdir('docs/screenshots',{recursive:true});
     await owner.page.locator('[data-collab-manager] summary').click();
+    await owner.page.evaluate(()=>window.scrollTo(0,0));
+    await guest.page.evaluate(()=>window.scrollTo(0,0));
     await owner.page.screenshot({path:'docs/screenshots/collaboration-author.png',animations:'disabled'});
     await guest.page.screenshot({path:'docs/screenshots/collaboration-coauthor.png',animations:'disabled'});
   }
@@ -160,6 +162,10 @@ test('two browser sessions converge across editing, restart, offline recovery an
   await owner.page.locator('[data-collab-mode]').selectOption('documentPages');
   await waitText(owner.page,'Морской');
   await choosePage(guest.page,0,'Утренний');
+  await text(owner.page).press('Control+z');
+  await text(guest.page).locator('strong').waitFor({state:'hidden'});
+  await text(owner.page).press('Control+Shift+z');
+  await text(guest.page).locator('strong').waitFor();
 
   await stop(server,sync);
   await Promise.all([state(owner.page).filter({hasText:'Работа без интернета'}).waitFor(),state(guest.page).filter({hasText:'Работа без интернета'}).waitFor()]);
@@ -182,9 +188,22 @@ test('two browser sessions converge across editing, restart, offline recovery an
   await db.change(author,collaborator,'role','observer');
   await guest.page.locator('[data-collab-permission]').filter({hasText:'Наблюдатель'}).waitFor();
   assert.equal(await text(guest.page).getAttribute('contenteditable'),'false');
+  await db.change(author,collaborator,'role','coauthor');
+  await guest.page.locator('[data-collab-permission]').filter({hasText:'Соавтор'}).waitFor();
+  await stop(server,sync);
+  await state(guest.page).filter({hasText:'Работа без интернета'}).waitFor();
+  await text(guest.page).press('Control+End');
+  const privateTyping=' Мой собственный ввод без доступа.';
+  await guest.page.keyboard.insertText(privateTyping);
   await db.change(author,collaborator,'remove');
+  server=createServer();sync=mount();await listen(server,port);
   await guest.page.getByText('Доступ отозван',{exact:true}).waitFor();
   assert.equal(await text(guest.page).count(),0);
+  const recovery=guest.page.locator('[data-collab-recovery] textarea');
+  await recovery.waitFor();
+  assert.equal(await recovery.inputValue(),privateTyping);
+  await saved(owner.page);
+  assert.doesNotMatch(await text(owner.page).textContent(),/Мой собственный ввод/);
   assert.ok(owner.errors.every(message=>/WebSocket|ERR_CONNECTION_REFUSED|404 \(Not Found\)/.test(message)),owner.errors.join('\n'));
   assert.ok(guest.errors.every(message=>/WebSocket|ERR_CONNECTION_REFUSED|404 \(Not Found\)/.test(message)),guest.errors.join('\n'));
 });
