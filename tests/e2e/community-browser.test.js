@@ -183,8 +183,11 @@ test('two browser accounts manage a real SQL-backed club, private attachments, r
   }
   assert.equal(await guest.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
   await section(page,'Управление');
-  await action(page,'member-action').filter({hasText:'Заблокировать'}).click();
-  await page.getByText('Пока нет записей.').waitFor({timeout:2000}).catch(()=>{});
+  const memberRow=page.locator('.club-member').filter({hasText:people[1].nickname});
+  await action(memberRow,'member-action').filter({hasText:'Заблокировать'}).click();
+  await memberRow.waitFor({state:'hidden'});
+  await action(page,'manage-tab').filter({hasText:'Блокировки'}).click();
+  await memberRow.getByRole('button',{name:'Разблокировать'}).waitFor();
   await guest.goto(owner.baseURL+clubPath+'/chat');
   await guest.getByText('Раздел недоступен для текущей роли.').waitFor();
   assert.equal(await guest.getByText('Начинаем совместное чтение?',{exact:true}).count(),0);
