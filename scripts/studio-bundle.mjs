@@ -1,7 +1,7 @@
 import {buildSync} from 'esbuild';
 import path from 'node:path';
 
-const modules=['/src/editor/RichText.js','/src/editor/DraftCompression.js','/src/publishing/ManuscriptImport.js','/src/publishing/PortableBackup.js','/src/publishing/ManuscriptExport.js','/src/publishing/ExportMarkup.js','/src/publishing/PrintLayout.js','/src/publishing/VersionComparison.js'];
+const modules=['/src/communities/Wiki.js','/src/communication/GroupCall.js','/src/editor/RichText.js','/src/editor/DraftCompression.js','/src/publishing/ManuscriptImport.js','/src/publishing/PortableBackup.js','/src/publishing/ManuscriptExport.js','/src/publishing/ExportMarkup.js','/src/publishing/PrintLayout.js','/src/publishing/VersionComparison.js'];
 
 export function bundleStudio(root){
   const bundles=new Map();

@@ -22,7 +22,14 @@ export function communityApi(actor){
   const ensureActor=()=>{if(getSession()?.user?.id!==actor)throw new Error('Учётная запись изменилась');};
   return {
     actor,member,
-    list:({tab,query,category,sort,offset})=>rpc('lit_community_list',{p_tab:tab,p_query:query,p_category:category,p_sort:sort,p_offset:offset}),
+    list:({tab,query,category,sort,offset,format,ownership})=>rpc('lit_community_spaces',{
+      p_tab:tab,p_query:query,p_category:category,p_sort:sort,p_offset:offset,p_format:format,p_ownership:ownership}),
+    floodPass:(action,club,data={})=>rpc('lit_community_flood_pass',{p_action:action,p_club:club,p_data:data}),
+    voice:(club,action,data={})=>rpc('lit_community_voice',{p_club:club,p_action:action,p_data:data}),
+    wiki:(club,action,data={})=>rpc('lit_community_wiki',{p_club:club,p_action:action,p_data:data}),
+    bot:(action,data={})=>rpc('lit_community_bot_portal',{p_action:action,p_data:data}),
+    interaction:(channel,command,args,id)=>rpc('lit_community_bot_interaction',{p_channel:channel,p_command:command,p_args:args,p_id:id}),
+    notices:(club,channel=null,mode=null)=>rpc('lit_community_notices',{p_club:club,p_channel:channel,p_mode:mode}),
     get:address=>rpc('lit_community_get',{p_address:address}),
     save:(id,data)=>rpc('lit_community_save',{p_id:id,p_data:data}),
     roster:(id,view,{query='',role='',offset=0}={})=>rpc('lit_community_roster',{p_id:id,p_view:view,p_query:query,p_role:role,p_offset:offset}),

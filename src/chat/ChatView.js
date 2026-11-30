@@ -2,9 +2,15 @@ import {esc} from '../ui.js';
 import {animateLocal,fadePreviousMessages,fadePreviousContent} from '../motion/Motion.js';
 
 const initials=name=>String(name||'?').split(/\s+/).map(word=>word[0]).join('').slice(0,2).toUpperCase();
-export const callButtons=thread=>`<div class="call-actions">${[['audio','☎','Аудиозвонок'],['video','▣','Видеозвонок']].map(([mode,icon,label])=>`<button data-action="start-call" data-id="${esc(thread.id)}" data-mode="${mode}" ${thread.type!=='dm'?'disabled':''} title="${thread.type!=='dm'?'Групповые звонки — Скоро':label}" aria-label="${label}">${icon}${thread.type!=='dm'?' Скоро':''}</button>`).join('')}</div>`;
-const composer=()=>'<form class="thread-message-form"><input name="message" aria-label="Сообщение" placeholder="Сообщение…" autocomplete="off" required><button class="primary" aria-label="Отправить сообщение" title="Отправить сообщение">→</button></form>';
-const conversation=drawer=>`<section class="${drawer?'drawer-chat':'chat'}" data-chat-conversation><div class="${drawer?'drawer-chat-head':'chat-main-head'}" data-chat-header></div><div class="message-viewport"><div class="${drawer?'drawer-messages':'message-stream'}" data-chat-messages role="log" aria-label="Сообщения беседы" aria-relevant="additions" tabindex="0"></div><button class="new-messages" data-action="chat-latest" hidden>Новые сообщения ↓</button></div>${composer()}</section>`;
+export const callButtons=thread=>{
+  const direct=thread.type==='dm';
+  const grouped=!direct&&thread.cloud&&globalThis.__FRAKTUM_CONFIG__?.VITE_COMMUNICATION_URL;
+  return `<div class="call-actions">${[['audio','☎','Аудиозвонок'],['video','▣','Видеозвонок']].map(([mode,icon,label])=>
+    `<button data-action="start-call" data-id="${esc(thread.id)}" data-mode="${mode}" ${direct||grouped?'':'disabled'}
+      title="${direct||grouped?label:'Сервис групповых звонков не подключён'}" aria-label="${label}">${icon}${direct||grouped?'':' Скоро'}</button>`).join('')}</div>`;
+};
+const composer=()=>'<div class="chat-reply" data-chat-reply hidden></div><form class="thread-message-form"><input name="message" aria-label="Сообщение" placeholder="Сообщение…" autocomplete="off" required><button class="primary" aria-label="Отправить сообщение" title="Отправить сообщение">→</button></form>';
+const conversation=drawer=>`<section class="${drawer?'drawer-chat':'chat'}" data-chat-conversation><div class="${drawer?'drawer-chat-head':'chat-main-head'}" data-chat-header></div><div class="message-viewport"><div class="${drawer?'drawer-messages':'message-stream'}" data-chat-messages role="log" aria-label="Сообщения беседы" aria-relevant="additions" tabindex="0"></div><button type="button" class="chat-earlier" data-chat-command="history" hidden>Ранее</button><button class="new-messages" data-action="chat-latest" hidden>Новые сообщения ↓</button></div><div class="chat-search" data-chat-search hidden></div>${composer()}</section>`;
 export function chatDrawer(state){
   return `<section id="chat-drawer" class="chat-drawer" aria-label="Сообщения" data-chat-view="drawer" ${state.ui.chatPanelOpen?'':'inert'}><header><div><b>Сообщения</b><small>Личные чаты, группы и звонки</small></div><button data-action="toggle-chat-panel" aria-label="Закрыть чаты" title="Закрыть чаты">×</button></header>
     <div class="drawer-tabs" role="tablist" aria-label="Разделы сообщений">${[['chats','Чаты'],['groups','Группы'],['calls','Звонки']].map(([tab,label])=>`<button id="chat-tab-${tab}" role="tab" aria-controls="chat-panel-${tab}" data-action="chat-tab" data-tab="${tab}">${label}</button>`).join('')}<span class="chat-tab-indicator" aria-hidden="true"></span></div>
@@ -30,13 +36,19 @@ function updateMessage(bubble,message){
 }
 
 export class ChatView {
-  constructor(root,{getState,onRetry,onLatest}={}){
-    this.root=root;this.getState=getState;this.seen=new Set();this.threadId=null;this.drafts=new Map();
+  constructor(root,{getState,onRetry,onLatest,onCommand}={}){
+    this.root=root;this.getState=getState;this.onCommand=onCommand;this.seen=new Set();this.threadId=null;this.drafts=new Map();
     this.stream=root.querySelector('[data-chat-messages]');this.form=root.querySelector('.thread-message-form');
     this.latest=root.querySelector('.new-messages');this.unread=0;
+    this.searchBox=root.querySelector('[data-chat-search]');
+    this.replyBox=root.querySelector('[data-chat-reply]');
+    this.prior=root.querySelector('.chat-earlier');
+    this.historyEnd=new Set();this.replyDrafts=new Map();
     this.stream.addEventListener('scroll',()=>{if(this.nearBottom()){this.unread=0;this.latest.hidden=true;}},{passive:true});
     this.form.elements.message.addEventListener('input',()=>{if(this.threadId)this.drafts.set(this.threadId,this.form.elements.message.value);});
     root.addEventListener('click',event=>{
+      const command=event.target.closest('[data-chat-command]');
+      if(command){void this.command(command);return;}
       const button=event.target.closest('[data-action]');if(!button)return;
       if(button.dataset.action==='chat-latest'){this.scrollLatest();onLatest?.();}
       if(button.dataset.action==='chat-retry')onRetry(this.threadId,button.dataset.clientId);
@@ -46,6 +58,80 @@ export class ChatView {
       const tabs=[...root.querySelectorAll('[role="tab"]')],index=tabs.indexOf(document.activeElement);if(index<0)return;
       event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?2:(index+(event.key==='ArrowRight'?1:2))%3;tabs[next].click();tabs[next].focus();
     });
+  }
+  setReply(message){
+    this.form.dataset.reply=message?.id||'';
+    if(this.threadId)this.replyDrafts.set(this.threadId,message);
+    this.replyBox.hidden=!message;
+    if(!message){this.replyBox.replaceChildren();return;}
+    this.replyBox.innerHTML=`<span>Ответ · ${esc(message.from)}</span><button type="button" data-chat-command="cancel-reply" aria-label="Отменить ответ">×</button>`;
+  }
+  async command(control){
+    const action=control.dataset.chatCommand,thread=this.threadId;
+    if(!thread)return;
+    const chat=this.getState().chatThreads.find(item=>item.id===thread);
+    const message=chat?.messages.find(item=>item.id===control.closest('[data-message-id]')?.dataset.messageId);
+    control.disabled=true;
+    try{
+      if(action==='reply'){this.setReply(message);this.form.elements.message.focus();return;}
+      if(action==='cancel-reply'){this.setReply(null);return;}
+      if(action==='close-search'){this.searchBox.hidden=true;return;}
+      if(action==='search'){
+        const text=window.prompt('Найти сообщение');
+        if(!text?.trim()||text.trim().length<2)return;
+        const matches=await this.onCommand(thread,action,{text});
+        if(this.threadId!==thread)return;
+        this.searchBox.innerHTML=`<b>Результаты поиска</b> <button type="button" data-chat-command="close-search">Закрыть</button>
+          ${matches.length?matches.map(row=>`<p><b>${esc(row.from)}</b> · ${esc(row.text)}</p>`).join(''):'<p>Совпадений нет.</p>'}`;
+        this.searchBox.hidden=false;
+        return;
+      }
+      if(action==='history'){
+        const first=chat.messages.find(item=>item.status==='sent');
+        if(!first)return;
+        const top=this.stream.scrollTop,height=this.stream.scrollHeight;
+        const rows=await this.onCommand(thread,action,{before:first.createdAt,before_id:first.id});
+        if(rows.length<60)this.historyEnd.add(thread);
+        this.update();
+        if(this.threadId===thread)this.stream.scrollTop=top+this.stream.scrollHeight-height;
+        return;
+      }
+      if(!message)return;
+      if(action==='edit'){
+        const text=window.prompt('Редактировать сообщение',message.text);
+        if(text?.trim())await this.onCommand(thread,action,{id:message.id,text});
+      }else if(action==='delete'){
+        if(window.confirm('Удалить сообщение?'))await this.onCommand(thread,action,{id:message.id});
+      }else if(action==='pin'){
+        await this.onCommand(thread,action,{id:message.id,value:!message.pinned});
+      }else if(action==='forward'&&window.confirm('Переслать копию в эту беседу?')){
+        await this.onCommand(thread,action,{id:message.id,operation:crypto.randomUUID()});
+      }
+    }catch(error){
+      if(this.threadId!==thread)return;
+      this.searchBox.replaceChildren();
+      const p=document.createElement('p');p.setAttribute('role','status');p.textContent=error.message;
+      this.searchBox.append(p);this.searchBox.hidden=false;
+    }finally{control.disabled=false;}
+  }
+  decorate(bubble,message,thread,messagesById){
+    const canPin=thread.type==='dm'||thread.ownerId===this.getState().user.id;
+    const parent=messagesById.get(message.reply);
+    let meta=bubble.querySelector('.chat-meta');
+    if(!meta){meta=document.createElement('div');meta.className='chat-meta';bubble.append(meta);}
+    setHTML(meta,`${message.pinned?'<small>Закреплено</small>':''}${message.forwarded?'<small>Переслано</small>':''}
+      ${message.reply?`<small>Ответ на ${esc(parent?.text?.slice(0,100)||'предыдущее сообщение')}</small>`:''}
+      ${message.editedAt&&!message.removed?'<small>Изменено</small>':''}`);
+    const supported=message.status==='sent'&&!message.removed;
+    let menu=bubble.querySelector('details.chat-message-ops');
+    if(!supported){menu?.remove();return;}
+    if(!menu){
+      menu=document.createElement('details');menu.className='chat-message-ops';
+      menu.innerHTML='<summary>Действия</summary><div></div>';bubble.append(menu);
+    }
+    const btn=(name,label)=>`<button type="button" data-chat-command="${name}">${label}</button>`;
+    setHTML(menu.lastElementChild,btn('reply','Ответить')+btn('forward','Переслать сюда')+
+      (message.mine?btn('edit','Редактировать')+btn('delete','Удалить'):'')+(canPin?btn('pin',message.pinned?'Открепить':'Закрепить'):''));
   }
   nearBottom(){return this.stream.scrollHeight-this.stream.clientHeight-this.stream.scrollTop<72;}
   scrollLatest(){this.stream.scrollTop=this.stream.scrollHeight;this.unread=0;this.latest.hidden=true;}
@@ -79,16 +165,18 @@ export class ChatView {
     }
     this.root.querySelector('[data-chat-conversation]').hidden=drawer&&!thread;
     const header=this.root.querySelector('[data-chat-header]');
-    setHTML(header,`<div><${drawer?'b':'h2'}>${esc(thread?.title||'Выберите чат')}</${drawer?'b':'h2'}><small>${thread?.type==='group'?'Рабочая группа':'Личный чат'}</small></div>${thread?callButtons(thread):''}`);
+    setHTML(header,`<div><${drawer?'b':'h2'}>${esc(thread?.title||'Выберите чат')}</${drawer?'b':'h2'}><small>${thread?.type==='group'?'Рабочая группа':'Личный чат'}</small></div>${thread?callButtons(thread)+(!drawer?'<button type="button" data-chat-command="search">Поиск сообщений</button>':''):''}`);
     if(switched){
       if(this.threadId)this.drafts.set(this.threadId,this.form.elements.message.value);
       if(this.threadId)fadePreviousMessages(this.stream);
       this.threadId=thread?.id||null;this.stream.replaceChildren();this.seen.clear();this.unread=0;this.latest.hidden=true;
       this.form.elements.message.value=this.drafts.get(this.threadId)||'';
+      this.searchBox.hidden=true;this.setReply(this.replyDrafts.get(this.threadId)||null);
       animateLocal(header);animateLocal(this.stream);
     }
     this.form.dataset.thread=thread?.id||'';this.form.hidden=!thread;
-    const messages=thread?.messages||[];
+    const messages=thread?.messages||[],messagesById=new Map(messages.map(message=>[message.id,message]));
+    this.prior.hidden=drawer||!thread||this.historyEnd.has(thread.id)||messages.length<250;
     if(messages.length||!thread)this.stream.querySelector('.chat-load-status')?.remove();
     const existing=new Map([...this.stream.querySelectorAll('[data-message-key]')].map(node=>[node.dataset.messageKey,node]));
     let added=0,cursor=this.stream.firstElementChild;
@@ -100,7 +188,7 @@ export class ChatView {
       }
       if(bubble!==cursor)this.stream.insertBefore(bubble,cursor);else cursor=cursor.nextElementSibling;
       this.seen.add(key);existing.delete(key);if(bubble.dataset.messageId!==message.id)bubble.dataset.messageId=message.id;if(bubble.dataset.status!==(message.status||'sent'))bubble.dataset.status=message.status||'sent';
-      updateMessage(bubble,message);
+      updateMessage(bubble,message);this.decorate(bubble,message,thread,messagesById);
     }
     for(const bubble of existing.values())bubble.remove();
     if(thread&&!messages.length){

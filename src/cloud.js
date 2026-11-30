@@ -322,7 +322,7 @@ export async function fetchPostComments(postId){
     rest(`lit_comment_reactions?comment_id=in.(${inFilter(comments.map(c=>c.id))})&select=comment_id,user_id,reaction`)
   ]);
   const pm=Object.fromEntries((profiles||[]).map(p=>[p.id,p]));
-  return comments.map(c=>{const p=pm[c.author_id]||{};const rs=(reactions||[]).filter(r=>r.comment_id===c.id);const mine=rs.find(r=>r.user_id===session?.user?.id)?.reaction||null;return {id:c.id,cloud:true,author:p.nickname||p.username||'Пользователь',text:c.body,createdAt:c.created_at,time:new Date(c.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),myReaction:mine,reactions:{helpful:rs.filter(r=>r.reaction==='helpful').length,disagree:rs.filter(r=>r.reaction==='disagree').length,unhelpful:rs.filter(r=>r.reaction==='unhelpful').length}};});
+  return comments.map(c=>{const p=pm[c.author_id]||{};const rs=(reactions||[]).filter(r=>r.comment_id===c.id);const mine=rs.find(r=>r.user_id===session?.user?.id)?.reaction||null;return {id:c.id,ownerId:c.created_by,cloud:true,author:p.nickname||p.username||'Пользователь',text:c.body,createdAt:c.created_at,time:new Date(c.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),myReaction:mine,reactions:{helpful:rs.filter(r=>r.reaction==='helpful').length,disagree:rs.filter(r=>r.reaction==='disagree').length,unhelpful:rs.filter(r=>r.reaction==='unhelpful').length}};});
 }
 export async function createCloudComment(postId,text){
   await ensureSession();if(!session?.user?.id)throw new Error('Сначала войдите');
@@ -658,23 +658,32 @@ export async function fetchMyConversations(){
     const others=cm.filter(m=>m.user_id!==me).map(m=>pmap[m.user_id]).filter(Boolean);
     const direct=c.conversation_type==='direct';
     const title=direct?(others[0]?.nickname||others[0]?.username||'Пользователь'):(c.title||'Группа');
-    return {id:c.id,cloud:true,type:direct?'dm':'group',title,memberIds:others.map(p=>p.id),members:others.map(p=>({id:p.id,name:p.nickname||p.username,username:p.username,avatar:p.avatar_path?publicObjectUrl('lit-avatars',p.avatar_path):'',role:p.account_role,online:null})),messages:[],callsEnabled:direct};
+    return {id:c.id,ownerId:c.created_by,cloud:true,type:direct?'dm':'group',title,memberIds:others.map(p=>p.id),members:others.map(p=>({id:p.id,name:p.nickname||p.username,username:p.username,avatar:p.avatar_path?publicObjectUrl('lit-avatars',p.avatar_path):'',role:p.account_role,online:null})),messages:[],callsEnabled:direct};
   });
   const people=(profiles||[]).filter(p=>p.id!==me).map(p=>({id:p.id,name:p.nickname||p.username,username:p.username,avatar:p.avatar_path?publicObjectUrl('lit-avatars',p.avatar_path):'',role:p.account_role,online:null}));
   return {threads,people};
 }
 export async function fetchConversationMessages(conversationId){
   await ensureSession();const me=session?.user?.id;if(!me)return [];
-  const rows=await rest(`lit_messages?conversation_id=eq.${conversationId}&select=id,sender_id,body,created_at,edited_at&order=created_at.desc&limit=250`);
+  const rows=await rest(`lit_messages?conversation_id=eq.${conversationId}&select=id,sender_id,body,created_at,edited_at,reply_to,is_important,metadata&order=created_at.desc,id.desc&limit=250`);
   if(!rows?.length)return [];
   const ids=[...new Set(rows.map(x=>x.sender_id))];
   const profiles=await rest(`lit_profiles?id=in.(${inFilter(ids)})&select=id,nickname,username`);
   const pm=Object.fromEntries((profiles||[]).map(p=>[p.id,p]));
-  return rows.slice().sort((a,b)=>a.created_at.localeCompare(b.created_at)).map(m=>({id:m.id,fromId:m.sender_id,from:pm[m.sender_id]?.nickname||pm[m.sender_id]?.username||'Пользователь',text:m.body,time:new Date(m.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),createdAt:m.created_at,mine:m.sender_id===me}));
+  return rows.slice().reverse().map(row=>chatMessageDto({...pm[row.sender_id],...row},me));
 }
-export async function sendCloudMessage(conversationId,text,clientId=crypto.randomUUID()){
+export function chatMessageDto(row,actor){
+  const removed=row.removed||row.metadata?.literary_deleted===true;
+  return {id:row.id,fromId:row.sender_id,from:row.nickname||row.username||'Пользователь',text:removed?'Сообщение удалено':row.body,
+    time:new Date(row.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),createdAt:row.created_at,editedAt:row.edited_at,
+    reply:row.reply_to||null,pinned:row.is_important===true,forwarded:Boolean(row.metadata?.literary_forward),removed,mine:row.sender_id===actor};
+}
+export function messengerCommand(thread,action,data){
+  return rpc('lit_messenger_command',{p_thread:thread,p_action:action,p_data:data});
+}
+export async function sendCloudMessage(conversationId,text,clientId=crypto.randomUUID(),reply){
   await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Сначала войдите');
-  try{return await rest('lit_messages',{method:'POST',body:{id:clientId,conversation_id:conversationId,sender_id:me,body:text},headers:{Prefer:'return=representation'}});}
+  try{return await rest('lit_messages',{method:'POST',body:{id:clientId,conversation_id:conversationId,sender_id:me,body:text,...(reply?{reply_to:reply}:{})},headers:{Prefer:'return=representation'}});}
   catch(error){
     if(error.status!==409)throw error;
     const rows=await rest(`lit_messages?id=eq.${clientId}&conversation_id=eq.${conversationId}&sender_id=eq.${me}&select=id,sender_id,body,created_at&limit=1`);

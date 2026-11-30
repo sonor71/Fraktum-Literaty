@@ -17,7 +17,8 @@ export class ChatController {
   restoreScroll(snapshot){for(const {node,top,left} of snapshot){node.scrollTop=top;node.scrollLeft=left;}}
   mount(){
     for(const root of document.querySelectorAll('[data-chat-view]')){
-      let view=this.views.get(root);if(!view){view=new ChatView(root,{getState:this.getState,onRetry:(threadId,clientId)=>this.retry(threadId,clientId)});this.views.set(root,view);}view.update();
+      let view=this.views.get(root);if(!view){view=new ChatView(root,{getState:this.getState,onRetry:(threadId,clientId)=>this.retry(threadId,clientId),
+        onCommand:(id,action,data)=>this.command(id,action,data)});this.views.set(root,view);}view.update();
     }
     const dock=document.querySelector('.chat-dock');if(dock){const html=chatDock(this.getState());if(this.dockHTML!==html){const template=document.createElement('template');template.innerHTML=html;dock.replaceWith(template.content);this.dockHTML=html;}}
     this.syncOpen();
@@ -58,15 +59,24 @@ export class ChatController {
   }
   send(form){
     const text=form.elements.message.value.trim(),id=form.dataset.thread;if(!text||!id)return;
-    const message=this.store.enqueue(id,text,this.getState().user);
+    const view=this.views.get(form.closest('[data-chat-view]'));
+    const message=this.store.enqueue(id,text,this.getState().user,form.dataset.reply||null);
+    view?.setReply(null);
     form.elements.message.value='';form.elements.message.dispatchEvent(new window.Event('input',{bubbles:true}));
     this.mount();void this.deliver(id,message);
   }
   retry(id,clientId){const message=this.store.sending(id,clientId);if(message){this.mount();void this.deliver(id,message);}}
   async deliver(id,message){
     const revision=this.revision;
-    try{const confirmed=await this.transport.sendMessage(id,{text:message.text,clientId:message.clientId});if(revision===this.revision)this.store.confirm(id,message.clientId,confirmed);}
+    try{const confirmed=await this.transport.sendMessage(id,{text:message.text,clientId:message.clientId,reply:message.reply});if(revision===this.revision)this.store.confirm(id,message.clientId,confirmed);}
     catch(error){if(revision!==this.revision)return;this.store.fail(id,message.clientId,error);this.report(`Сообщение не отправлено: ${error.message}`,{kind:'error'});}
+  }
+  async command(id,action,data){
+    const result=await this.transport.command(id,action,data);
+    if(action==='search')return result;
+    if(action==='history'){this.store.mergeMessages(id,result);return result;}
+    await this.load(id);
+    return result;
   }
   clear(){++this.revision;this.transport.unsubscribe();this.loading.clear();this.store.clear();}
 }

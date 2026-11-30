@@ -5,6 +5,9 @@ import {createBrowserHarness,createBackendFixture,PROFILE} from './browser-harne
 import {communityDatabase,people} from '../helpers/community-database.js';
 
 const rpcFields={
+  notices:['p_club','p_channel','p_mode'],
+  spaces:['p_tab','p_query','p_category','p_sort','p_offset','p_format','p_ownership'],
+  flood_pass:['p_action','p_club','p_data'],voice:['p_club','p_action','p_data'],wiki:['p_club','p_action','p_data'],bot_portal:['p_action','p_data'],bot_interaction:['p_channel','p_command','p_args','p_id'],
   list:['p_tab','p_query','p_category','p_sort','p_offset'],get:['p_address'],save:['p_id','p_data'],
   member_change:['p_id','p_action','p_target','p_data'],roster:['p_id','p_view','p_query','p_role','p_offset'],
   section:['p_club','p_section','p_data'],activity:['p_club','p_section','p_action','p_data'],reserve_asset:['p_path']
@@ -193,4 +196,95 @@ test('two browser accounts manage a real SQL-backed club, private attachments, r
   assert.equal(await guest.getByText('Начинаем совместное чтение?',{exact:true}).count(),0);
   await assert.rejects(db.member(people[1].id,club.id,'join'),error=>error.code==='42501');
   assert.ok(!owner.errors.some(error=>/is not defined|Cannot read|Uncaught/.test(error)),owner.errors.join('\n'));
+});
+
+test('communication tabs create three formats and publish reviewed Wiki content from two accounts',async t=>{
+  const db=await communityDatabase({wiki:true,bots:true});
+  const harness=await createBrowserHarness();
+  const objects=new Map();
+  t.after(async()=>{await harness.close();await db.close();});
+  const desktop=await harness.scenario(t,{path:'/#/communities',fixture:communityFixture(people[0],db,objects)});
+  const phone=await harness.scenario(t,{path:'/#/communities',viewport:{width:430,height:932},isMobile:true,hasTouch:true,fixture:communityFixture(people[1],db,objects)});
+  const a=desktop.page,b=phone.page;
+  for(const page of [a,b])page.on('dialog',dialog=>dialog.accept());
+  async function create(page,format,title,slug,authorBadge=false){
+    await action(page,'catalog-format').filter({hasText:format}).click();
+    await action(page,'new-club').click();
+    await filled(page,'settings','name',title);
+    await filled(page,'settings','slug',slug);
+    if(authorBadge)await form(page,'settings').locator('[name=author_space]').check();
+    await submit(page,'settings');
+    await page.getByRole('heading',{name:title,exact:true}).waitFor();
+  }
+  async function screenshot(page,name){
+    if(process.env.FRAKTUM_COMMUNICATION_SCREENSHOTS!=='1')return;
+    await fs.mkdir('docs/screenshots',{recursive:true});
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:'docs/screenshots/communication-'+name+'.png',animations:'disabled'});
+  }
+  await create(a,'Сообщества','Редакция журнала','paper-editors',true);
+  await a.getByText('Авторское объединение',{exact:true}).waitFor();
+  await screenshot(a,'community');
+  await a.goto(desktop.baseURL+'/#/communities');
+  await create(a,'Флуды','Флуд читателей','after-reading');
+  await action(a,'flood-pass-list').click();
+  await submit(a,'flood-pass');
+  const code=await a.getByRole('textbox',{name:'Код приглашения',exact:true}).inputValue();
+
+  await action(b,'catalog-format').filter({hasText:'Флуды'}).click();
+  assert.equal(await b.getByRole('link',{name:'Флуд читателей',exact:true}).count(),0);
+  await action(b,'redeem-flood').click();
+  await filled(b,'redeem-flood','secret',code);
+  await submit(b,'redeem-flood');
+  await b.getByRole('heading',{name:'Текстовые каналы',exact:true}).waitFor();
+  await action(b,'channel-notices').click();
+  await form(b,'notices').locator('[name=mode]').selectOption('all');
+  await submit(b,'notices');
+  await b.getByText('Настройки уведомлений сохранены.',{exact:true}).waitFor();
+  await screenshot(b,'flood-mobile');
+  assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+
+  await b.goto(desktop.baseURL+'/#/communities');
+  await create(b,'Фандомы','Атлас ночных стран','night-atlas');
+  await section(b,'Лента');
+  await action(b,'new-entry').click();
+  await form(b,'entry').locator('[name=fandom_kind]').selectOption('theory');
+  await filled(b,'entry','body','Обсуждаем северное сияние в цикле.');
+  await submit(b,'entry');
+  await b.getByText('Обсуждаем северное сияние в цикле.',{exact:true}).waitFor();
+  await a.goto(desktop.baseURL+'/community/night-atlas');
+  await action(a,'membership').filter({hasText:'Вступить'}).click();
+  await a.getByRole('link',{name:'Чат',exact:true}).waitFor();
+  await section(a,'Энциклопедия');
+  await a.getByRole('button',{name:'Предложить статью',exact:true}).click();
+  await a.locator('[data-wiki-form="propose"] [name=title]').fill('Северные земли');
+  await a.locator('[data-wiki-form="propose"] [name=slug]').fill('north-lands');
+  await a.locator('[data-wiki-form="propose"] [name=markdown]').fill('## Местность\n\n| Время | Описание |\n|---|---|\n| Зима | Сияние |\n\n<script>window.poison=true</script>');
+  await a.getByRole('button',{name:'Отправить на рассмотрение',exact:true}).click();
+  await a.getByText('Предложение отправлено.',{exact:true}).waitFor();
+  await section(b,'Энциклопедия');
+  assert.equal(await b.getByRole('link',{name:'Северные земли',exact:true}).count(),0);
+  await b.getByRole('button',{name:'Очередь Wiki',exact:true}).click();
+  await b.getByRole('button',{name:'Открыть предложение',exact:true}).click();
+  await b.getByRole('button',{name:'Одобрить',exact:true}).click();
+  await a.goto(desktop.baseURL+'/community/night-atlas/wiki/north-lands');
+  await a.getByRole('heading',{name:'Северные земли',exact:true}).waitFor();
+  await a.getByRole('cell',{name:'Сияние',exact:true}).waitFor();
+  assert.equal(await a.evaluate(()=>window.poison),undefined);
+  await screenshot(a,'wiki');
+  await a.getByRole('button',{name:'История',exact:true}).click();
+  await a.getByText('Редакция 1',{exact:true}).waitFor();
+
+  await a.goto(desktop.baseURL+'/#/developers');
+  await a.getByRole('button',{name:'Создать приложение',exact:true}).click();
+  await a.locator('[data-bot-form="save"] [name=name]').fill('Литературный бот');
+  await a.locator('[data-bot-form="save"]').getByRole('button',{name:'Сохранить',exact:true}).click();
+  await a.getByRole('button',{name:'Создать бота',exact:true}).click();
+  await a.getByRole('button',{name:'Выпустить токен',exact:true}).click();
+  const token=await a.getByRole('textbox',{name:'Скопируйте токен сейчас. Он показан один раз.',exact:true}).inputValue();
+  assert.match(token,/^frk_bot_[a-f0-9]{64}$/);
+  await a.getByRole('button',{name:'Готово',exact:true}).click();
+  await screenshot(a,'developer');
+  await a.getByRole('button',{name:'Отозвать токен',exact:true}).click();
+  await a.getByRole('button',{name:'Выпустить токен',exact:true}).waitFor();
 });

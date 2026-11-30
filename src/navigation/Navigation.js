@@ -1,7 +1,10 @@
-export const NAVIGATION_PAGES=new Set(['home','evaluate','evaluation','read','work','reader','library','create','notes','communities','community','messages','profile','analytics','admin','feedback']);
+export const NAVIGATION_PAGES=new Set(['home','evaluate','evaluation','read','work','reader','library','create','notes','communities','community','developers','messages','profile','analytics','admin','feedback']);
 export const POST_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const COMMUNITY_PATH=/^\/community\/([a-z0-9][a-z0-9-]{1,47}[a-z0-9])(?:\/(overview|feed|discussions|chat|books|members|events|projects|info|manage)(?:\/([a-f0-9-]{36}))?)?\/?$/i;
+const COMMUNITY_PATH=/^\/community\/([a-z0-9][a-z0-9-]{1,47}[a-z0-9])(?:\/(overview|feed|discussions|chat|books|members|events|projects|voice|wiki|bots|info|manage)(?:\/([a-z0-9][a-z0-9-]{1,63}))?)?\/?$/i;
+
+const wikiSlug=/^[a-z0-9][a-z0-9-]{1,63}$/i;
+const validEntry=(section,id)=>section==='wiki'?wikiSlug.test(id||''):POST_UUID.test(id||'');
 
 export function routeFromLocation(location){
   const club=String(location.pathname||'').match(COMMUNITY_PATH);
@@ -9,7 +12,7 @@ export function routeFromLocation(location){
     const search=new globalThis.URLSearchParams(location.search||'');
     const reply=search.get('reply')||'';
     return {page:'community',selectedCommunityId:club[1].toLowerCase(),communitySection:club[2]||'overview',
-      communityEntryId:POST_UUID.test(club[3]||'')?club[3].toLowerCase():null,communityReplyId:POST_UUID.test(reply)?reply.toLowerCase():null};
+      communityEntryId:validEntry(club[2],club[3])?club[3].toLowerCase():null,communityReplyId:POST_UUID.test(reply)?reply.toLowerCase():null};
   }
   const post=String(location.pathname||'').match(/^\/post\/([^/]+)\/?$/);
   if(post)return {page:'post',postId:POST_UUID.test(post[1])?post[1]:null};
@@ -23,7 +26,7 @@ export function routeUrl(route){
   if(route.page==='community'){
     const address=String(route.selectedCommunityId||'');
     const section=route.communitySection||'overview';
-    const entry=POST_UUID.test(route.communityEntryId||'')?'/'+route.communityEntryId:'';
+    const entry=validEntry(section,route.communityEntryId)?'/'+route.communityEntryId:'';
     const reply=POST_UUID.test(route.communityReplyId||'')?'?reply='+route.communityReplyId:'';
     const url=`/community/${address}${section==='overview'?'':'/'+section}${entry}`;
     if(COMMUNITY_PATH.test(url))return url+reply;

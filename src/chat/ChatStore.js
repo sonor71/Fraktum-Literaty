@@ -27,10 +27,10 @@ export class ChatStore {
     thread.messages=[...merged.values()].sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));
     thread.loaded=true;thread.error='';this.emit();
   }
-  enqueue(id,text,user){
+  enqueue(id,text,user,reply=null){
     const thread=this.thread(id);if(!thread)throw new Error('Беседа недоступна');
     const clientId=this.uuid(),date=this.now();
-    const message={id:`client:${clientId}`,clientId,fromId:user.id,from:user.name||user.nickname||'Вы',text,mine:true,createdAt:date.toISOString(),time:date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),status:'sending'};
+    const message={id:`client:${clientId}`,clientId,fromId:user.id,from:user.name||user.nickname||'Вы',text,reply,mine:true,createdAt:date.toISOString(),time:date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),status:'sending'};
     thread.messages.push(message);this.emit();return message;
   }
   message(threadId,clientId){return this.thread(threadId)?.messages.find(message=>(message.clientId||message.id)===clientId);}

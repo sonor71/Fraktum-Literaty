@@ -156,3 +156,171 @@ test('bots keep separate identities, obey channel access, receive persisted even
   await portal(reader,'revoke',{app});
   await assert.rejects(request('identify'),denied);
 });
+
+test('bot REST and Gateway authenticate, resume by ack, enforce channel permissions and close on revoke',async t=>{
+  const {createServer}=await import('node:http');
+  const {once}=await import('node:events');
+  const {WebSocket}=await import('ws');
+  const {botApi,botHash}=await import('../../server/communication/BotGateway.js');
+  const db=await communityDatabase({bots:true});
+  t.after(()=>db.close());
+  const flood=id(),app=id(),token='frk_bot_'+'1'.repeat(64),message=id();
+  await db.save(owner,flood,{...clubSettings('gateway-flood'),format:'flood'});
+  const channel=(await db.read(owner,flood,'chat')).channel;
+  const portal=(action,body)=>db.rpc(owner,'bot_portal',[action,body]);
+  await portal('save',{app,name:'Шлюз событий'});await portal('create_bot',{app});await portal('token',{app,hash:botHash(token)});
+  const bot=(await portal('mine'))[0].bot;
+  await portal('install',{bot,club:flood,channels:[channel],scopes:['read','write']});
+  const gateway=botApi((hash,operation,body)=>db.admin(async sql=>(await sql.query(
+    'select lit_private.bot_request($1,$2,$3) result',[hash,operation,body])).rows[0].result));
+  const server=createServer((req,res)=>gateway.handle(req,res,req.url.split('/').at(-1)));
+  const sockets=gateway.attach(server);
+  t.after(async()=>{for(const socket of sockets.clients)socket.terminate();sockets.close();await new Promise(resolve=>server.close(resolve));});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const address='127.0.0.1:'+server.address().port;
+  const request=(operation,body,credential=token)=>fetch('http://'+address+'/v1/bots/'+operation,{method:'POST',
+    headers:{authorization:'Bot '+credential,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await request('channels',{club:flood},'invalid')).status,401);
+  assert.equal((await request('messages',{club:flood,channel:id()})).status,403);
+  const connect=async after=>{
+    const ws=new WebSocket('ws://'+address+'/v1/bots/gateway');
+    await once(ws,'open');
+    const ready=once(ws,'message');
+    ws.send(JSON.stringify({op:'IDENTIFY',token,events:['MESSAGE_CREATE'],after}));
+    assert.equal(JSON.parse((await ready)[0]).op,'READY');
+    return ws;
+  };
+  const ws=await connect('0');
+  const incoming=once(ws,'message');
+  assert.equal((await request('send',{club:flood,channel,id:message,text:'Голос сервера'})).status,200);
+  const event=JSON.parse((await incoming)[0]);
+  assert.equal(event.events[0].body.id,message);
+  ws.send(JSON.stringify({op:'ACK',cursor:event.cursor}));
+  ws.close();await once(ws,'close');
+  const resumed=await connect(event.cursor);
+  const next=once(resumed,'message');
+  const nextId=id();
+  assert.equal((await request('send',{club:flood,channel,id:nextId,text:'Продолжение'})).status,200);
+  assert.equal(JSON.parse((await next)[0]).events[0].body.id,nextId);
+  const closed=once(resumed,'close');
+  await portal('revoke',{app});
+  assert.equal((await closed)[0],4003);
+  assert.equal((await request('channels',{club:flood})).status,401);
+});
+
+test('messenger actions are scoped to current membership and preserve replies and projects',async t=>{
+  const db=await communityDatabase();
+  t.after(()=>db.close());
+  const conversation=id(),otherConversation=id(),original=id(),reply=id(),foreign=id();
+  const cmd=(actor,action,data={})=>db.acting(actor,async sql=>(await sql.query(
+    'select public.lit_messenger_command($1,$2,$3) result',[conversation,action,data])).rows[0].result);
+  await db.admin(async sql=>{
+    for(const thread of [conversation,otherConversation])await sql.query(
+      "insert into public.lit_conversations(id,conversation_type,title,created_by) values($1,'group','Клуб',$2)",[thread,owner]);
+    for(const actor of [owner,reader])await sql.query('insert into public.lit_conversation_members(conversation_id,user_id) values($1,$2)',[conversation,actor]);
+    await sql.query('insert into public.lit_messages(id,conversation_id,sender_id,body) values($1,$2,$3,$4),($5,$6,$3,$4)',
+      [original,conversation,owner,'Первоначальный текст',foreign,otherConversation]);
+  });
+  await assert.rejects(db.acting(reader,sql=>sql.query(
+    "insert into public.lit_messages(id,conversation_id,sender_id,body,reply_to) values($1,$2,$3,'Ответ',$4)",[reply,conversation,reader,foreign])),denied);
+  await db.acting(reader,sql=>sql.query(
+    "insert into public.lit_messages(id,conversation_id,sender_id,body,reply_to) values($1,$2,$3,'Ответ',$4)",[reply,conversation,reader,original]));
+  await assert.rejects(cmd(outsider,'search',{text:'текст'}),denied);
+  await assert.rejects(cmd(reader,'edit',{id:original,text:'Чужое'}),denied);
+  await assert.rejects(cmd(reader,'pin',{id:original,value:true}),denied);
+  await cmd(owner,'pin',{id:original,value:true});
+  await cmd(owner,'edit',{id:original,text:'Обновление текста'});
+  assert.equal((await cmd(reader,'search',{text:'обновление'}))[0].id,original);
+  const items=await cmd(reader,'history');
+  assert.equal(items.find(row=>row.id===reply).reply_to,original);
+  assert.equal(items.find(row=>row.id===original).is_important,true);
+  const duplicate=id();
+  await cmd(reader,'forward',{id:original,operation:duplicate});
+  await cmd(reader,'forward',{id:original,operation:duplicate});
+  assert.equal((await cmd(reader,'history')).filter(row=>row.id===duplicate).length,1);
+  await cmd(owner,'delete',{id:original});
+  assert.equal((await cmd(reader,'history')).find(row=>row.id===original).removed,true);
+});
+
+test('the welcome, poll, spam and recommendation examples use the actual bot endpoints',async t=>{
+  const {createServer}=await import('node:http');
+  const {once}=await import('node:events');
+  const {spawn}=await import('node:child_process');
+  const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {setTimeout:delay}=await import('node:timers/promises');
+  const {botApi,botHash}=await import('../../server/communication/BotGateway.js');
+  const db=await communityDatabase({bots:true});
+  const dir=await mkdtemp(join(tmpdir(),'fraktum-bot-examples-'));
+  const club=id(),app=id(),token='frk_bot_'+'2'.repeat(64),open=async()=>(await db.read(owner,club,'chat')).channel;
+  const portal=(action,body)=>db.rpc(owner,'bot_portal',[action,body]);
+  const bots=botApi((hash,op,body)=>db.admin(async sql=>(await sql.query(
+    'select lit_private.bot_request($1,$2,$3) result',[hash,op,body])).rows[0].result));
+  const service=createServer((req,res)=>bots.handle(req,res,req.url.split('/').at(-1)));
+  const sockets=bots.attach(service);
+  const runners=new Set();
+  t.after(async()=>{
+    for(const child of runners)child.kill();
+    for(const socket of sockets.clients)socket.terminate();
+    sockets.close();
+    await new Promise(resolve=>service.close(resolve));
+    await db.close();
+    await rm(dir,{recursive:true,force:true});
+  });
+  await new Promise(resolve=>service.listen(0,'127.0.0.1',resolve));
+  await db.save(owner,club,{...clubSettings('working-bots'),format:'flood'});
+  const channel=await open();
+  await portal('save',{app,name:'Литературные примеры'});
+  await portal('create_bot',{app});
+  await portal('token',{app,hash:botHash(token)});
+  for(const name of ['poll','vote','recommend'])await portal('command',{app,name,description:name});
+  await portal('install',{bot:(await portal('mine'))[0].bot,club,channels:[channel],scopes:['read','write','interaction','moderate']});
+  const catalogue=join(dir,'catalogue.json');
+  await writeFile(catalogue,JSON.stringify([{title:'Книга о море',author:'Тестовый автор',genre:'приключения'}]));
+  function run(mode){
+    const runner=spawn(process.execPath,['examples/bots/run.mjs',mode],{env:{...process.env,
+      FRAKTUM_BOT_URL:'http://127.0.0.1:'+service.address().port,FRAKTUM_BOT_TOKEN:token,
+      FRAKTUM_CLUB_ID:club,FRAKTUM_CHANNEL_ID:channel,FRAKTUM_BOT_STATE:join(dir,mode+'.json'),FRAKTUM_BOOK_CATALOGUE:catalogue},
+    stdio:['ignore','ignore','pipe']});
+    runners.add(runner);
+    runner.on('close',()=>runners.delete(runner));
+    let diagnostics='';
+    runner.stderr.on('data',data=>{diagnostics+=data;});
+    return {runner,diagnostics:()=>diagnostics};
+  }
+  async function check(client,predicate){
+    for(let i=0;i<60;i++){
+      const rows=(await db.read(owner,club,'chat')).messages;
+      if(rows.some(predicate))return;
+      if(client.runner.exitCode!==null)break;
+      await delay(150);
+    }
+    assert.fail(client.diagnostics()||'Expected bot effect did not arrive');
+  }
+  async function stop(client){
+    const exit=once(client.runner,'close');
+    client.runner.kill();
+    await exit;
+  }
+  const welcome=run('welcome');
+  await db.member(owner,club,'invite',reader);
+  await db.member(reader,club,'accept');
+  await check(welcome,row=>row.body.startsWith('Добро пожаловать!'));
+  await stop(welcome);
+  const action=(command,args)=>db.rpc(reader,'bot_interaction',[channel,command,args,id()]);
+  const poll=run('poll');
+  await action('poll','Роман | Сборник');
+  await check(poll,row=>row.body.includes('Голосуйте командой'));
+  await action('vote','1');
+  await check(poll,row=>row.body.includes('Роман · 1'));
+  await stop(poll);
+  const spam=run('spam'),spamId=id();
+  await db.act(reader,club,'chat','send',{id:spamId,channel,body:'https://test.invalid '.repeat(5)});
+  await check(spam,row=>row.id===spamId&&row.hidden);
+  await stop(spam);
+  const recommend=run('recommend');
+  await action('recommend','море');
+  await check(recommend,row=>row.body.includes('Книга о море — Тестовый автор'));
+  await stop(recommend);
+});

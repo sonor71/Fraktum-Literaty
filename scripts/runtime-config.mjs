@@ -10,7 +10,8 @@ export const PUBLIC_RUNTIME_KEYS = [
   'VITE_TURN_USERNAME',
   'VITE_TURN_CREDENTIAL',
   'VITE_RTC_DEBUG',
-  'VITE_COLLABORATION_URL'
+  'VITE_COLLABORATION_URL',
+  'VITE_COMMUNICATION_URL'
 ];
 
 function cleanValue(value) {
@@ -87,6 +88,14 @@ export function createRuntimeConfig(environment) {
       throw new Error('VITE_COLLABORATION_URL requires WSS outside localhost');
     }
     config.VITE_COLLABORATION_URL=endpoint.href.replace(/\/$/,'');
+  }
+  if(config.VITE_COMMUNICATION_URL){
+    const endpoint=new URL(config.VITE_COMMUNICATION_URL);
+    if(endpoint.username||endpoint.password||endpoint.search||endpoint.hash||
+       (endpoint.protocol!=='https:'&&!(endpoint.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname)))){
+      throw new Error('VITE_COMMUNICATION_URL requires HTTPS outside localhost');
+    }
+    config.VITE_COMMUNICATION_URL=endpoint.origin;
   }
   return config;
 }

@@ -343,6 +343,18 @@ revoke all on function lit_private.bot_request(text,text,jsonb),lit_private.bot_
   lit_private.bot_portal(text,jsonb),public.lit_community_bot_portal(text,jsonb),
   lit_private.bot_interaction(uuid,text,text,uuid),public.lit_community_bot_interaction(uuid,text,text,uuid) from public,anon,authenticated;
 grant execute on function lit_private.bot_request(text,text,jsonb) to lit_bot_api;
+create function lit_private.bot_prune_events()
+returns bigint language sql security definer set search_path=''
+as $$
+  with pruned as (
+    delete from lit_private.bot_events where id in (
+      select id from lit_private.bot_events where created_at<now()-interval '7 days' order by created_at limit 2000
+    ) returning 1
+  ) select count(*) from pruned
+$$;
+revoke all on function lit_private.bot_prune_events() from public,anon,authenticated;
+grant execute on function lit_private.bot_prune_events() to lit_bot_api;
+
 grant execute on function lit_private.bot_portal(text,jsonb),public.lit_community_bot_portal(text,jsonb),
   lit_private.bot_interaction(uuid,text,text,uuid),public.lit_community_bot_interaction(uuid,text,text,uuid) to authenticated;
 
