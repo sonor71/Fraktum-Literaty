@@ -89,6 +89,8 @@ jobs:
           curl -fsS http://127.0.0.1:8843/storage/v1/status >/dev/null
           infra/self-host/stack exec -T rest postgrest --ready >/dev/null
           node tests/infrastructure/staging-auth.mjs
+          infra/self-host/stack exec -T realtime sh -c 'curl -fSs --retry 8 --retry-all-errors --retry-delay 2 --max-time 4 -H "Authorization: Bearer $ANON_KEY" http://127.0.0.1:4000/api/tenants/realtime-dev/health' >/dev/null
+          node tests/infrastructure/staging-services.mjs
       - name: Publish explicitly dispatched artifacts
         if: github.event_name == 'workflow_dispatch'
         env:
