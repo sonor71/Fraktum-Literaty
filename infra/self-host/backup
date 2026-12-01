@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+: "${LIT_DEPLOY_DIR:?Set the instance directory}" "${LIT_BACKUP_DEST:?Set an off-server mounted backup path}"
+: "${LIT_BACKUP_RECIPIENT:?Set the full encryption fingerprint}" "${LIT_BACKUP_SIGNER:?Set the full signing fingerprint}"
+instance=$(sed -n "s/^BACKUP_INSTANCE='\([a-f0-9]\{32\}\)'$/\1/p" "$LIT_DEPLOY_DIR/stack.env")
+mode=$(sed -n "s/^DEPLOY_MODE='\(staging\|production\)'$/\1/p" "$LIT_DEPLOY_DIR/stack.env")
+database=$(sed -n "s/^LIT_DB_NAME='\([a-z0-9_]*\)'$/\1/p" "$LIT_DEPLOY_DIR/stack.env")
+[[ -n "$instance" && -n "$mode" && -d "$LIT_BACKUP_DEST" && -w "$LIT_BACKUP_DEST" ]] || { echo 'Invalid instance or backup destination' >&2; exit 1; }
+[[ "$LIT_BACKUP_RECIPIENT" =~ ^[0-9a-fA-F]{40,64}$ && "$LIT_BACKUP_SIGNER" =~ ^[0-9a-fA-F]{40,64}$ ]] || { echo 'Use complete GPG fingerprints' >&2; exit 1; }
+if [[ $(stat -c %d "$LIT_BACKUP_DEST") == "$(stat -c %d "$LIT_DEPLOY_DIR")" ]]; then
+  [[ "$mode" == staging && "${LIT_SYNTHETIC_BACKUP:-}" == yes ]] || { echo 'Backup destination must be on an independent mount' >&2; exit 1; }
+fi
+stack=("$here/stack" --profile literary --profile ops)
+running=$("${stack[@]}" ps --services --status running)
+[[ $running == *db* ]] || { echo 'PostgreSQL must be running' >&2; exit 1; }
+if grep -qxE 'web|auth|rest|storage|realtime|collaboration|communication|worker' <<<"$running"; then
+  echo 'Quiesce all stack writers before taking a consistent database and file snapshot' >&2
+  exit 1
+fi
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+tmp=$(mktemp -d)
+archive=$LIT_BACKUP_DEST/literary-$instance-$stamp.tar.gpg
+partial=$(mktemp "$LIT_BACKUP_DEST/.literary-incomplete.XXXXXXXX")
+trap 'rm -rf -- "$tmp"; rm -f -- "$partial"' EXIT
+[[ ! -e "$archive" ]] || { echo 'Backup file already exists' >&2; exit 1; }
+"${stack[@]}" exec -T db pg_dump --format=custom --username=postgres "${database:-postgres}" > "$tmp/database.dump"
+"${stack[@]}" run --rm --no-deps -T --entrypoint tar files -C /var/lib/storage -cf - . > "$tmp/objects.tar"
+tar -C "$LIT_DEPLOY_DIR" -czf "$tmp/config.tar.gz" stack.env livekit.yaml public \
+  $( [[ "$mode" == production ]] && printf '%s' 'nginx-tls.conf turn.conf' || true )
+printf 'instance=%s\ncreated_utc=%s\nmode=%s\n' "$instance" "$stamp" "$mode" > "$tmp/manifest"
+(cd "$tmp" && sha256sum database.dump objects.tar config.tar.gz manifest > SHA256SUMS)
+tar -C "$tmp" -cf - database.dump objects.tar config.tar.gz manifest SHA256SUMS |
+  gpg --batch --yes --local-user "$LIT_BACKUP_SIGNER" --recipient "$LIT_BACKUP_RECIPIENT" \
+      --trust-model always --sign --encrypt > "$partial"
+[[ -s $partial ]]
+mv -n -- "$partial" "$archive"
+[[ ! -e $partial ]]
+date -u +%FT%TZ > "$LIT_DEPLOY_DIR/last-backup"
+printf '%s\n' "$archive"

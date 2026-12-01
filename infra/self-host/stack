@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+: "${LIT_DEPLOY_DIR:?Set the instance-specific LIT_DEPLOY_DIR}"
+env_file=$LIT_DEPLOY_DIR/stack.env
+[[ -f $env_file && $(stat -c %a "$env_file") == 600 ]] || { echo 'stack.env must exist with mode 0600' >&2; exit 1; }
+mode=$(sed -n "s/^DEPLOY_MODE='\(staging\|production\)'$/\1/p" "$env_file")
+[[ "$mode" == staging || "$mode" == production ]] || { echo 'Unknown deployment mode' >&2; exit 1; }
+name=${LIT_COMPOSE_PROJECT:-literary-$mode}
+[[ "$name" =~ ^literary-[a-z0-9][a-z0-9_-]*$ ]] || { echo 'Expected an instance-specific literary-* Compose project' >&2; exit 1; }
+exec docker compose --env-file "$env_file" --project-name "$name" -f "$here/compose.yml" -f "$here/compose.$mode.yml" "$@"

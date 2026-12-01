@@ -8,10 +8,10 @@ export const CALL_STATUS_LABELS = Object.freeze({calling:'Звоним', incomin
 export class CallSession {
   constructor({callId, conversationId, peerId, title, mode='audio', initiator=false, signaling,
     onState=()=>{}, onEnded=()=>{}, onLocalStream=()=>{}, onRemoteStream=()=>{}, onControlsChanged=()=>{},
-    runtime=globalThis.__FRAKTUM_CONFIG__ || {}, mediaDevices=globalThis.navigator?.mediaDevices,
+    runtime=globalThis.__FRAKTUM_CONFIG__ || {}, getIce=null, mediaDevices=globalThis.navigator?.mediaDevices,
     pcFactory=configuration=>new globalThis.RTCPeerConnection(configuration),
     streamFactory=()=>new globalThis.MediaStream(), connectTimeoutMs=45000, disconnectTimeoutMs=10000, pollIntervalMs=450}) {
-    Object.assign(this, {callId, conversationId, peerId, title, mode, initiator, signaling, onState, onEnded, onLocalStream, onRemoteStream, onControlsChanged, runtime, mediaDevices, pcFactory, streamFactory, connectTimeoutMs, disconnectTimeoutMs, pollIntervalMs});
+    Object.assign(this, {callId, conversationId, peerId, title, mode, initiator, signaling, onState, onEnded, onLocalStream, onRemoteStream, onControlsChanged, runtime, getIce, mediaDevices, pcFactory, streamFactory, connectTimeoutMs, disconnectTimeoutMs, pollIntervalMs});
     this.state='idle';this.ended=false;this.started=false;this.polling=false;this.lastSignalId=0;this.pendingIce=[];this.statusPollCounter=0;this.outgoing=Promise.resolve();
     this.cameraSwitchAvailable=false;
     this.debug=rtcDebugEnabled(runtime);
@@ -30,7 +30,9 @@ export class CallSession {
     this._state(this.initiator?'calling':'connecting');
     try {
       if(!this.mediaDevices?.getUserMedia)throw new Error('Браузер не поддерживает доступ к микрофону/камере. Используйте HTTPS.');
-      this.pc=this.pcFactory(buildRtcConfiguration(this.runtime));
+      const issued=this.runtime.VITE_RTC_INDEPENDENT==='true'?await this.getIce?.():null;
+      if(this.ended)return this;
+      this.pc=this.pcFactory(buildRtcConfiguration(this.runtime,issued));
       this.remoteStream=this.streamFactory();
       this._bindPeer();
       this.connectTimer=setTimeout(()=>this._fail(new Error('Время ожидания соединения истекло. Проверьте доступ к микрофону и сеть, затем повторите звонок.')),this.connectTimeoutMs);

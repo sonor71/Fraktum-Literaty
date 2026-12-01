@@ -13,7 +13,7 @@ async function jsonBody(request){
   catch{throw Object.assign(new Error(),{status:400});}
 }
 
-export function communicationHandler({voice,authenticate,origin,report=()=>{}}){
+export function communicationHandler({voice,authenticate,origin,report=()=>{},issueTurn}){
   const limits=new Map();
   return async (request,response)=>{
     response.setHeader('Cache-Control','no-store');
@@ -32,7 +32,8 @@ export function communicationHandler({voice,authenticate,origin,report=()=>{}}){
       response.setHeader('Access-Control-Allow-Headers','Authorization,Content-Type');
       response.writeHead(204);response.end();return;
     }
-    if(request.method!=='POST'||!['/v1/voice/join','/v1/voice/leave'].includes(request.url))return send(404,{error:'Not found'});
+    const turn=request.url==='/v1/voice/turn'&&issueTurn;
+    if(request.method!=='POST'||!(turn||['/v1/voice/join','/v1/voice/leave'].includes(request.url)))return send(404,{error:'Not found'});
     const bearer=request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_.-]{10,4096})$/i);
     if(!bearer)return send(401,{error:'Sign in required'});
     try{
@@ -46,6 +47,10 @@ export function communicationHandler({voice,authenticate,origin,report=()=>{}}){
       }
       if(--bucket.remaining<0)return send(429,{error:'Too many requests'});
       const data=await jsonBody(request);
+      if(turn){
+        if(!uuid.test(data?.id))return send(400,{error:'Invalid call'});
+        return send(200,await issueTurn(data.id,actor));
+      }
       if(request.url.endsWith('/leave')){
         if(!uuid.test(data?.seat))return send(400,{error:'Invalid reservation'});
         await voice.leave(data.seat,actor.id);

@@ -1,8 +1,8 @@
 import {CollaborationError} from './store.js';
 
-export function supabaseAuthenticator({url,key}){
-  const endpoint=new URL('/auth/v1/user',url);
-  if(endpoint.protocol!=='https:'&&!(endpoint.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname))){
+export function supabaseAuthenticator({url,key,privateNetwork=false}){
+  const endpoint=privateNetwork?new URL('http://auth:9999/user'):new URL('/auth/v1/user',url);
+  if(!privateNetwork&&endpoint.protocol!=='https:'&&!(endpoint.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname))){
     throw new Error('Supabase Auth requires HTTPS outside localhost');
   }
   return async token=>{

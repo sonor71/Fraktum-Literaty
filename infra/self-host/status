@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+: "${LIT_DEPLOY_DIR:?Set the instance directory}"
+stack=("$here/stack" --profile literary)
+db=$(sed -n "s/^LIT_DB_NAME='\([a-z0-9_]*\)'$/\1/p" "$LIT_DEPLOY_DIR/stack.env")
+origin=$(sed -n "s/^SITE_URL='\(.*\)'$/\1/p" "$LIT_DEPLOY_DIR/stack.env")
+rtc=$(sed -n "s/^LIVEKIT_PUBLIC_URL='\(.*\)'$/\1/p" "$LIT_DEPLOY_DIR/stack.env")
+failed=0
+probe() {
+  local name=$1
+  shift
+  if "$@" >/dev/null 2>&1; then printf '%s ok\n' "$name"
+  else printf '%s unavailable\n' "$name"; failed=1; fi
+}
+http=(curl --fail --silent --show-error --max-time 8)
+probe Frontend "${http[@]}" "$origin/healthz"
+probe Auth "${http[@]}" "$origin/auth/v1/health"
+probe Storage "${http[@]}" "$origin/storage/v1/status"
+probe PostgreSQL "${stack[@]}" exec -T db pg_isready -U postgres -d "${db:-postgres}"
+probe PostgREST "${stack[@]}" exec -T rest postgrest --ready
+rtc=${rtc/#wss:/https:}
+rtc=${rtc/#ws:/http:}
+probe LiveKit "${http[@]}" "$rtc/"
+probe Collaboration "${stack[@]}" exec -T collaboration node -e "fetch('http://127.0.0.1:8787/healthz').then(x=>process.exit(x.ok?0:1))"
+probe Communication "${stack[@]}" exec -T communication node -e "fetch('http://127.0.0.1:8091/healthz').then(x=>process.exit(x.ok?0:1))"
+probe Worker "${stack[@]}" exec -T worker node -e "fetch('http://127.0.0.1:8095/healthz').then(x=>process.exit(x.ok?0:1))"
+probe Gateway "${stack[@]}" exec -T communication node --input-type=module -e "import WebSocket from 'ws';const s=new WebSocket('ws://127.0.0.1:8091/v1/bots/gateway');s.on('open',()=>{s.terminate();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),5000).unref()"
+probe Realtime "${stack[@]}" exec -T realtime sh -c 'curl -fSs --max-time 5 -H "Authorization: Bearer $ANON_KEY" http://127.0.0.1:4000/api/tenants/realtime-dev/health'
+"${stack[@]}" exec -T db psql -X -U postgres -d "${db:-postgres}" -Atc \
+  "SELECT 'pg_connections='||count(*) FROM pg_stat_activity WHERE backend_type='client backend'" || failed=1
+"${stack[@]}" exec -T db psql -X -U postgres -d "${db:-postgres}" -At <<'SQL' || failed=1
+SELECT $$SELECT 'active_voice_rooms='||count(DISTINCT room) FROM lit_private.voice_seats WHERE session_until>now()$$
+WHERE to_regclass('lit_private.voice_seats') IS NOT NULL
+\gexec
+SELECT $$SELECT 'retained_gateway_events='||count(*) FROM lit_private.bot_events$$
+WHERE to_regclass('lit_private.bot_events') IS NOT NULL
+\gexec
+SELECT $$SELECT 'worker_last_success='||last_success||' reminders='||reminders FROM literary_ops.worker_status WHERE worker='literary'$$
+WHERE to_regclass('literary_ops.worker_status') IS NOT NULL
+\gexec
+SQL
+"${stack[@]}" logs --no-log-prefix --since 10m --tail 20000 web 2>/dev/null |
+  awk '$1=="literary_http" {n++; if($2>=400)e++; sum+=$3}
+      END{printf "http_recent_requests=%d http_errors=%d http_mean_ms=%.2f\n",n,e,n?1000*sum/n:0}' || failed=1
+if [[ -f "$LIT_DEPLOY_DIR/last-backup" ]]; then printf 'last_backup='; cat "$LIT_DEPLOY_DIR/last-backup"; fi
+if [[ ${1:-} == --resources ]]; then
+  mapfile -t ids < <("${stack[@]}" ps -q)
+  (( ${#ids[@]} )) && docker stats --no-stream --format 'name={{.Name}} cpu={{.CPUPerc}} memory={{.MemUsage}} network={{.NetIO}} block={{.BlockIO}}' "${ids[@]}"
+  df -h "$LIT_DEPLOY_DIR"
+fi
+exit "$failed"

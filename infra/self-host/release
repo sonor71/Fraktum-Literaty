@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+: "${LIT_DEPLOY_DIR:?Set the existing instance directory}"
+[[ $# == 4 ]] || { echo 'Usage: release staging|production FULL_SHA BUILD_ID IMAGE_NAMESPACE' >&2; exit 1; }
+mode=$1 commit=$2 build=$3 registry=$4
+[[ "$commit" =~ ^[a-f0-9]{40}$ && $(git -C "$root" rev-parse HEAD) == "$commit" ]] || { echo 'Checkout SHA differs from candidate' >&2; exit 1; }
+[[ "${LIT_RELEASE_CONFIRM:-}" == "deploy $commit" ]] || { echo 'Release confirmation is missing' >&2; exit 1; }
+env_file=$LIT_DEPLOY_DIR/stack.env
+field() { sed -n "s/^$1='\([^']*\)'$/\1/p" "$env_file"; }
+[[ $(field DEPLOY_MODE) == "$mode" ]] || { echo 'Environment does not match the instance' >&2; exit 1; }
+stack=("$here/stack" --profile literary)
+# Refuse an unhealthy live instance before requesting maintenance. Initial setup uses DEPLOYMENT_GUIDE.md.
+"$here/status"
+docker pull "$registry-web:$commit"
+docker pull "$registry-services:$commit"
+previous=$(mktemp)
+cp -- "$env_file" "$previous"
+trap 'rm -f -- "$previous"' EXIT
+site=$(field SITE_URL)
+rtc=$(field LIVEKIT_PUBLIC_URL)
+ports=()
+if [[ "$mode" == production ]]; then
+  : "${LIT_PUBLIC_IPV4:?Set the approved media IP}"
+  ports=(--ip "$LIT_PUBLIC_IPV4" --certificate "$(field CERTIFICATE_DIR)" --acme "$(field ACME_WEBROOT)")
+else
+  ports=(--mail-port "$(field LOCAL_MAIL_PORT)")
+fi
+touch "$LIT_DEPLOY_DIR/public/maintenance"
+"${stack[@]}" stop web auth rest storage realtime collaboration communication worker
+if ! "$here/backup"; then
+  echo 'Backup failed. Instance stays paused for operator review.' >&2
+  exit 1
+fi
+deploy_candidate() {
+  node "$root/scripts/infrastructure/configure.mjs" --refresh --mode "$mode" --directory "$LIT_DEPLOY_DIR" \
+    --site "$site" --rtc "$rtc" --commit "$commit" --build "$build" --registry "$registry" "${ports[@]}" || return 1
+  "${stack[@]}" up -d --no-build || return 1
+  for attempt in 1 2 3 4 5; do
+    if "$here/status" && curl -fsS --max-time 8 "$site/build-info.json" |
+      node -e "let s='';process.stdin.on('data',v=>s+=v).on('end',()=>process.exit(JSON.parse(s).commit===process.argv[1]?0:1))" "$commit"; then return 0; fi
+    sleep 5
+  done
+  return 1
+}
+if deploy_candidate; then
+  rm -- "$LIT_DEPLOY_DIR/public/maintenance"
+else
+  cp -- "$previous" "$env_file"
+  "${stack[@]}" up -d --no-build || true
+  echo 'Candidate smoke failed. Previous images selected. Maintenance stays enabled pending review.' >&2
+  exit 1
+fi

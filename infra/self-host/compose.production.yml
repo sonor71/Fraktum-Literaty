@@ -1,0 +1,20 @@
+services:
+  web:
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ${DEPLOY_DIR:?}/nginx-tls.conf:/etc/nginx/conf.d/site.conf:ro
+      - ${CERTIFICATE_DIR:?}:/run/literary/tls:ro
+      - ${ACME_WEBROOT:?}:/srv/acme:ro
+  livekit:
+    ports:
+      - "7881:7881"
+      - "7882:7882/udp"
+  turn:
+    restart: unless-stopped
+    profiles: [literary]
+    image: coturn/coturn:4.7.0-r2
+    network_mode: host
+    command: [-c, /etc/coturn/literary.conf]
+    volumes:
+      - ${DEPLOY_DIR:?}/turn.conf:/etc/coturn/literary.conf:ro
+      - ${CERTIFICATE_DIR:?}:/run/literary/tls:ro
