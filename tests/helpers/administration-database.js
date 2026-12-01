@@ -23,7 +23,7 @@ export async function administrationDatabase(){
       create table public.lit_author_verification_requests(id uuid primary key,user_id uuid references public.lit_profiles,
         note text,status text default 'pending',created_at timestamptz default now(),reviewed_at timestamptz,reviewed_by uuid);
       create table public.lit_posts(id uuid primary key,author_id uuid not null references public.lit_profiles,
-        body text,visibility text default 'public',work_id uuid,version_id uuid,created_at timestamptz default now());
+        body text,visibility text default 'public',work_id uuid,version_id uuid,community_id uuid,created_at timestamptz default now());
       create table public.lit_comments(id uuid primary key,author_id uuid not null references public.lit_profiles,
         post_id uuid,work_id uuid,body text,created_at timestamptz default now());
       create table public.lit_post_media(id uuid primary key,post_id uuid references public.lit_posts,alt_text text,storage_path text,created_at timestamptz default now());

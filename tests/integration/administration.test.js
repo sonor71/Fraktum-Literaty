@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {administrationDatabase,owner,moderator,colleague,author,reader,outsider,project,legacyVersion,sessions} from '../helpers/administration-database.js';
+import {administrationDatabase,owner,moderator,colleague,author,reader,outsider,project,legacyVersion,legacyClub,sessions} from '../helpers/administration-database.js';
 
 let db;
 const denied={code:'42501'};
@@ -86,6 +86,16 @@ test('direct API, signed asset reads and evaluation exclude hidden or adult publ
   await db.write(moderator,'content.state',{id:media,kind:'post_media',mode:'hidden',reason});
   assert.equal((await file(reader,path)).rows.length,0);
   assert.equal((await db.admin(sql=>sql.query("select public from storage.buckets where id='lit-post-media'"))).rows[0].public,false);
+  const historicPost=uid();
+  await db.admin(sql=>sql.query(
+    "insert into public.lit_posts(id,author_id,body,visibility,community_id) values($1,$2,'Старая запись клуба','community',$3)",
+    [historicPost,author,legacyClub]));
+  assert.equal((await read(reader,'lit_posts',historicPost)).rows.length,1);
+  assert.equal((await read(outsider,'lit_posts',historicPost)).rows.length,0);
+  await db.write(colleague,'community.state',{id:legacyClub,mode:'blocked',reason});
+  assert.equal((await read(reader,'lit_posts',historicPost)).rows.length,0);
+  await db.write(colleague,'community.state',{id:legacyClub,mode:'restore',reason});
+  assert.equal((await read(reader,'lit_posts',historicPost)).rows.length,1);
 });
 
 test('report lifecycle is audited and confidential evidence and review identities require a specific assigned case',async()=>{

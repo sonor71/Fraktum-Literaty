@@ -50,8 +50,9 @@ alter table public.lit_fragments add column content_rating text not null default
   check(content_rating in ('general','teen','mature','adult_18'));
 alter table public.lit_work_versions add column content_rating text not null default 'general'
   check(content_rating in ('general','teen','mature','adult_18'));
-update public.lit_work_versions v set content_rating=w.content_rating::text from public.lit_works w
-  where w.id=v.work_id and w.content_rating::text in ('teen','mature','adult_18');
+update public.lit_work_versions v
+  set content_rating=case w.content_rating when '18+' then 'adult_18' else w.content_rating end
+  from public.lit_works w where w.id=v.work_id and w.content_rating in ('teen','mature','adult_18','18+');
 alter table public.lit_posts add column content_rating text not null default 'general'
   check(content_rating in ('general','teen','mature','adult_18'));
 alter table lit_private.bot_apps add column moderation_state text not null default 'private'
@@ -144,9 +145,14 @@ as $$select auth.uid() is not null and not lit_private.admin_blocked(auth.uid(),
 create function lit_private.admin_post_access(p_id uuid)
 returns boolean language sql stable security definer set search_path=''
 as $$
-  select exists(select from public.lit_posts p where p.id=p_id and (p.author_id=auth.uid() or p.visibility='public'
-    and lit_private.admin_visible('post',p.id,p.content_rating)
-    and (p.work_id is null or lit_private.admin_public_work(p.work_id,p.version_id))))
+  select exists(select from public.lit_posts p where p.id=p_id and (
+    p.author_id=auth.uid() or (
+      (p.visibility='public' or (p.visibility='community'
+        and lit_private.community_role(p.community_id) is not null
+        and not exists(select from lit_private.admin_community_controls c where c.community_id=p.community_id and c.blocked)))
+      and lit_private.admin_visible('post',p.id,p.content_rating)
+      and (p.work_id is null or lit_private.admin_public_work(p.work_id,p.version_id))
+    )))
 $$;
 
 create function lit_private.admin_post_asset(p_path text)
