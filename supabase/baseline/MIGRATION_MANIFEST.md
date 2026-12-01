@@ -30,3 +30,12 @@ The canonical in-repository history currently starts at the additive v0.19 bound
 - `20261130200831_communication_chat_tools.sql` — действия мессенджера, категории фандомов и уведомления.
 
 [Применение на отдельном стенде](../../CALL_DEPLOYMENT.md)
+
+
+### Administration v0.26
+
+- `20261201135349_administration_permissions.sql` — штатные роли Literary, проверка сессии, одноразовое назначение владельца и аудит.
+- `20261201135352_administration_safety.sql` — санкции, правила доступа, возраст, медиа и интеграция действующих RPC.
+- `20261201135354_administration_workflows.sql` — дела, апелляции, верификация, поддержка, объявления и административный API.
+
+[Порядок применения на стенде](../../ADMINISTRATION_BOOTSTRAP.md)
