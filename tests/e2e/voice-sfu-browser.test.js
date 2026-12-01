@@ -16,7 +16,7 @@ test('browser SFU: both clients receive audio and video, navigate and lose revok
   const db=await communityDatabase({wiki:true,bots:true});
   const pool=new pg.Pool({connectionString:process.env.LIT_COMMUNITY_TEST_DATABASE_URL});
   const media=livekitMedia({url:process.env.LIT_TEST_LIVEKIT_URL,publicUrl:process.env.LIT_TEST_LIVEKIT_URL.replace('http','ws'),
-    key:'devkey',secret:'secret'});
+    key:process.env.LIT_TEST_LIVEKIT_KEY||'devkey',secret:process.env.LIT_TEST_LIVEKIT_SECRET||'secret'});
   const voice=new VoiceService({store:new VoiceStore(pool),media});
   const room=id(),flood=id();
   const actors=people.slice(0,2).map((person,index)=>({...person,token:'browser-sfu-user-'+index}));

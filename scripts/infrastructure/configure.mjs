@@ -100,7 +100,8 @@ server {
 }
 server {
     ${tls(rtc.hostname)}
-    access_log off;
+    access_log /dev/stdout literary_metrics;
+    error_log /dev/stderr crit;
     location / {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
