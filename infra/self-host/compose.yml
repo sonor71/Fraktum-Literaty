@@ -38,6 +38,8 @@ services:
     environment:
       GOTRUE_API_HOST: 0.0.0.0
       GOTRUE_API_PORT: "9999"
+      GOTRUE_LOG_LEVEL: warn
+      NO_PROXY: localhost,127.0.0.1,web,auth,mailpit,db
       API_EXTERNAL_URL: ${SITE_URL:?}
       GOTRUE_SITE_URL: ${SITE_URL:?}
       GOTRUE_URI_ALLOW_LIST: ${SITE_URL:?}

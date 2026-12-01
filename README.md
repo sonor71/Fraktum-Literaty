@@ -52,6 +52,10 @@ npm run build
 
 [Архитектура](ADMINISTRATION_ARCHITECTURE.md) · [Назначение владельца и локальная БД](ADMINISTRATION_BOOTSTRAP.md) · [Матрица ролей](ADMINISTRATION_PERMISSIONS.md) · [Проверки](ADMINISTRATION_TEST_REPORT.md)
 
+## Независимое размещение v0.27
+
+[Развёртывание на Linux](DEPLOYMENT_GUIDE.md) · [Сверка и перенос](DATA_MIGRATION_GUIDE.md) · [Резервное копирование](BACKUP_AND_RECOVERY.md) · [Приёмка кандидата](INFRASTRUCTURE_TEST_REPORT.md)
+
 ## Проверки
 
 ```bash

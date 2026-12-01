@@ -62,6 +62,7 @@ $$;
 REVOKE ALL ON FUNCTION literary_ops.tick() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION literary_ops.tick() TO literary_worker;
 GRANT SELECT(worker,last_success,reminders,expired_invites) ON literary_ops.worker_status TO literary_worker;
+DROP POLICY IF EXISTS worker_heartbeat ON literary_ops.worker_status;
 CREATE POLICY worker_heartbeat ON literary_ops.worker_status FOR SELECT TO literary_worker USING(worker='literary');
 
 CREATE OR REPLACE FUNCTION lit_private.infra_turn_allowed(call_id uuid, actor uuid)
