@@ -31,6 +31,13 @@ create table lit_private.admin_community_controls (
   suspended boolean not null default false,
   blocked boolean not null default false
 );
+create table lit_private.admin_rate_windows (
+  actor_id uuid not null references public.lit_profiles(id) on delete cascade,
+  area text not null,
+  opened_at timestamptz not null,
+  operations integer not null check(operations>0),
+  primary key(actor_id,area)
+);
 create table lit_private.admin_flags (key text primary key, enabled boolean not null);
 insert into lit_private.admin_flags values
   ('registration',true),('publication',true),('communities',true),('voice',true),('bots',true),
@@ -62,7 +69,7 @@ update lit_private.bot_apps set moderation_state='pending' where listed;
 do $$
 declare rel text;
 begin
-  foreach rel in array array['admin_sanctions','admin_content_rules','admin_community_controls','admin_flags','admin_age_rules','admin_age_attestations'] loop
+  foreach rel in array array['admin_sanctions','admin_content_rules','admin_community_controls','admin_rate_windows','admin_flags','admin_age_rules','admin_age_attestations'] loop
     execute format('alter table lit_private.%I enable row level security',rel);
     execute format('revoke all on lit_private.%I from public,anon,authenticated',rel);
   end loop;
@@ -79,6 +86,22 @@ $$;
 create function lit_private.admin_flag(p_key text)
 returns boolean language sql stable set search_path=''
 as $$select coalesce((select enabled from lit_private.admin_flags where key=p_key),false)$$;
+
+create function lit_private.admin_rate(p_actor uuid,p_area text,p_limit integer,p_window interval)
+returns void language plpgsql set search_path=''
+as $$
+declare at_time timestamptz:=clock_timestamp();
+begin
+  insert into lit_private.admin_rate_windows as w(actor_id,area,opened_at,operations)
+    values(p_actor,p_area,at_time,1)
+  on conflict(actor_id,area) do update set
+    operations=case when w.opened_at<=at_time-p_window then 1 else w.operations+1 end,
+    opened_at=case when w.opened_at<=at_time-p_window then at_time else w.opened_at end
+    where w.opened_at<=at_time-p_window or w.operations<p_limit;
+  if not found then raise sqlstate 'PT429' using message='Слишком много действий. Повторите позже.'; end if;
+end
+$$;
+revoke all on function lit_private.admin_rate(uuid,text,integer,interval) from public,anon,authenticated;
 
 create function lit_private.admin_guard(p_actor uuid,p_area text,p_flag text default null)
 returns void language plpgsql stable set search_path=''
@@ -238,6 +261,7 @@ begin
       and old.evaluation_open and not new.evaluation_open then return new; end if;
   end if;
   perform lit_private.admin_guard(actor,area,flag);
+  if tg_table_name='lit_communities' then perform lit_private.admin_rate(actor,'community_create',10,interval '1 hour'); end if;
   return new;
 end
 $$;
@@ -1409,6 +1433,7 @@ begin
         listed=coalesce((p_data->>'listed')::boolean,false) where id=app and owner_id=actor;
     else
       if (select count(*) from lit_private.bot_apps where owner_id=actor)>=10 then raise sqlstate 'PT429' using message='Лимит приложений'; end if;
+      perform lit_private.admin_rate(actor,'bot_create',5,interval '1 hour');
       insert into lit_private.bot_apps(id,owner_id,name,description) values(app,actor,name_value,coalesce(p_data->>'description',''));
     end if;
     return jsonb_build_object('id',app);

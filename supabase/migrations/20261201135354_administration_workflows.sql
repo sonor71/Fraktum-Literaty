@@ -432,6 +432,7 @@ begin
   if allowed is null or octet_length(p_data::text)>24000 then raise invalid_parameter_value; end if;
   actor:=lit_private.admin_require(allowed,allowed in ('staff.write','settings.write','reports.identify'));
   if not lit_private.admin_claim(actor,p_operation,p_action,p_data) then return jsonb_build_object('replayed',true); end if;
+  perform lit_private.admin_rate(actor,'staff_write',90,interval '1 minute');
   if p_action in ('role.create','staff.assign','staff.remove') then
     perform lit_private.admin_staff_change(actor,p_action,p_data);
   elsif p_action in ('sanction.apply','sanction.revoke') then

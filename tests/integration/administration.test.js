@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {administrationDatabase,owner,moderator,colleague,author,reader,outsider,project,legacyVersion,legacyClub,sessions} from '../helpers/administration-database.js';
+import {clubSettings} from '../helpers/community-database.js';
 
 let db;
 const denied={code:'42501'};
@@ -28,6 +29,10 @@ test('legacy staff migration, one-time bootstrap, hierarchy and fresh sessions a
   await db.admin(sql=>sql.query('update auth.sessions set created_at=now() where id=$1',[sessions.get(owner)]));
   await db.write(owner,'role.create',{role:'review_assistant',label:'Помощник редактора',permissions:['reports.read'],reason});
   assert.equal((await db.read(owner,'staff',{meta:true})).roles.some(row=>row.key==='review_assistant'),true);
+  await db.admin(sql=>sql.query("update lit_private.admin_rate_windows set operations=90 where actor_id=$1 and area='staff_write'",[owner]));
+  await assert.rejects(db.write(owner,'flag.set',{key:'registration',enabled:true,reason}),{code:'PT429'});
+  await db.admin(sql=>sql.query("update lit_private.admin_rate_windows set opened_at=now()-interval '2 minutes' where actor_id=$1 and area='staff_write'",[owner]));
+  await db.write(owner,'flag.set',{key:'registration',enabled:true,reason});
 });
 
 test('server sanctions expire, support is private and a separate reviewer cancels a penalty',async()=>{
@@ -96,6 +101,11 @@ test('direct API, signed asset reads and evaluation exclude hidden or adult publ
   assert.equal((await read(reader,'lit_posts',historicPost)).rows.length,0);
   await db.write(colleague,'community.state',{id:legacyClub,mode:'restore',reason});
   assert.equal((await read(reader,'lit_posts',historicPost)).rows.length,1);
+  await db.admin(sql=>sql.query("insert into lit_private.admin_rate_windows values($1,'community_create',now(),10)",[reader]));
+  const createClub=()=>db.acting(reader,sql=>sql.query('select public.lit_community_save($1,$2)',[uid(),clubSettings('rate-window-fixture')]));
+  await assert.rejects(createClub(),{code:'PT429'});
+  await db.admin(sql=>sql.query("update lit_private.admin_rate_windows set opened_at=now()-interval '2 hours' where actor_id=$1 and area='community_create'",[reader]));
+  await createClub();
 });
 
 test('report lifecycle is audited and confidential evidence and review identities require a specific assigned case',async()=>{
