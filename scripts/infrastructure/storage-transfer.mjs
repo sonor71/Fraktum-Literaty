@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 
-const buckets=new Set(['lit-avatars','lit-banners','lit-work-assets','lit-post-media','lit-community-media','lit-wiki-media']);
+const buckets=new Set(['lit-avatars','lit-profile-banners','lit-work-assets','lit-post-media','lit-message-media','lit-community-media']);
 const supported=new Set(['image/png','image/jpeg','image/webp','image/gif','image/avif','video/mp4','video/webm','audio/mpeg','audio/ogg','audio/webm','application/pdf']);
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 
@@ -73,7 +73,7 @@ async function main(){
       if(!response.ok)throw new Error('Export and import buckets must already exist');
       return response.json();
     }));
-    if(from.public!==to.public||(!['lit-avatars','lit-banners'].includes(name)&&to.public))throw new Error('Bucket visibility must match and private media must stay private');
+    if(to.public&&(!from.public||!['lit-avatars','lit-profile-banners'].includes(name)))throw new Error('Private media must stay private on the target');
   }
   if(values.apply){
     for(const [index,item] of objects.entries()){

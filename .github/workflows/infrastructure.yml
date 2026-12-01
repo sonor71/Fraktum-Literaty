@@ -12,6 +12,7 @@ on:
       - "build.mjs"
       - "index.html"
       - "package*.json"
+      - "tests/infrastructure/**"
   workflow_dispatch:
     inputs:
       target:
@@ -61,9 +62,33 @@ jobs:
             --site http://127.0.0.1:8843 --rtc ws://127.0.0.1:8788 --commit "$GITHUB_SHA" \
             --build "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" --registry "$REGISTRY"
           infra/self-host/stack --profile literary config --quiet
-          infra/self-host/stack --profile literary build web communication
+          docker build --target web -f infra/self-host/Dockerfile --build-arg COMMIT_SHA="$GITHUB_SHA" \
+            --build-arg BUILD_ID="$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" -t "$REGISTRY-web:$GITHUB_SHA" .
+          docker build --target services -f infra/self-host/Dockerfile -t "$REGISTRY-services:$GITHUB_SHA" .
           docker run --rm "$REGISTRY-web:$GITHUB_SHA" nginx -t
           docker run --rm --entrypoint node "$REGISTRY-services:$GITHUB_SHA" --check server/infrastructure/worker.mjs
+      - name: Smoke-test a clean core stack and local numeric email OTP
+        if: github.event_name == 'pull_request'
+        env:
+          REGISTRY: ${{ steps.registry.outputs.name }}
+        run: |
+          export LIT_DEPLOY_DIR
+          LIT_DEPLOY_DIR=$(mktemp -d)
+          trap 'infra/self-host/stack down --volumes' EXIT
+          node scripts/infrastructure/configure.mjs --directory "$LIT_DEPLOY_DIR" --mode staging \
+            --site http://127.0.0.1:8843 --rtc ws://127.0.0.1:8788 --commit "$GITHUB_SHA" \
+            --build "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" --registry "$REGISTRY"
+          infra/self-host/stack up --no-build -d
+          for retry in $(seq 1 36); do
+            if curl -fsS --max-time 3 http://127.0.0.1:8843/auth/v1/health >/dev/null &&
+               curl -fsS --max-time 3 http://127.0.0.1:8843/storage/v1/status >/dev/null &&
+               infra/self-host/stack exec -T rest postgrest --ready >/dev/null; then break; fi
+            sleep 3
+          done
+          curl -fsS http://127.0.0.1:8843/build-info.json | jq -e --arg sha "$GITHUB_SHA" '.commit == $sha'
+          curl -fsS http://127.0.0.1:8843/storage/v1/status >/dev/null
+          infra/self-host/stack exec -T rest postgrest --ready >/dev/null
+          node tests/infrastructure/staging-auth.mjs
       - name: Publish explicitly dispatched artifacts
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -74,7 +99,7 @@ jobs:
           docker push "$REGISTRY-web:$GITHUB_SHA"
           docker push "$REGISTRY-services:$GITHUB_SHA"
   deploy:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'staging' || github.ref_name == 'main')
     needs: images
     environment: ${{ inputs.target }}
     runs-on: [self-hosted, linux, "literary-${{ inputs.target }}"]
