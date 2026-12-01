@@ -76,7 +76,7 @@ export function listView(section,rows,model){
   const filters=section==='announcements'?'':`<form data-admin-form="filter" class="admin-filters">
     <label>Поиск<input type="search" name="query" value="${esc(model.query)}" placeholder="Имя, содержание или ID"></label>
     ${filterOptions.length?`<label>Статус<select name="status"><option value="">Все</option>${options(filterOptions,model.status)}</select></label>`:''}
-    ${kinds[section]?`<label>Тип<select name="kind"><option value="">Все</option>${options(kinds[section],model.kind)}</select></label>`:''}
+    ${kinds[section]?`<label>Тип<select name="kind" aria-label="Тип"><option value="">Все</option>${options(kinds[section],model.kind)}</select></label>`:''}
     ${community?`<label>UUID владельца<input name="owner" value="${esc(model.owner)}"></label><label>Участников от<input type="number" min="0" name="min" value="${esc(model.min)}"></label>`:''}
     ${isAudit?'':`<label>Порядок<select name="sort">${options([['newer','Сначала новые'],['older','Сначала старые']],model.sort||'newer')}</select></label>`}
     <button>Найти</button></form>`;
