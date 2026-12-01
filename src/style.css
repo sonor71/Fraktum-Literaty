@@ -968,3 +968,54 @@ button[aria-busy="true"]::after{content:' …'}
 .chat-reply,.chat-search { border-block: 1px solid #35465a; margin: .25rem 0; padding: .35rem; }
 .chat-search { max-height: 12rem; overflow: auto; overflow-wrap: anywhere; }
 .chat-earlier { position: absolute; top: .25rem; right: .45rem; }
+
+.admin-space { max-width: 1440px; margin: 0 auto; padding: 1.25rem clamp(.75rem,2.1vw,2rem); }
+.admin-head,.admin-section-head { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+.admin-head { margin-bottom:1rem; padding-bottom:.8rem; border-bottom:1px solid var(--line,#263849); }
+.admin-head h1,.admin-section-head h2,.admin-section-head h3 { margin:.2rem 0; }
+.admin-head p { color:var(--muted,#a1b3c5); margin:.35rem 0; }
+.admin-layout { display:grid; grid-template-columns: minmax(11rem,15.5rem) minmax(0,1fr); gap:1rem; align-items:start; }
+.admin-layout > nav { display:flex; flex-direction:column; gap:.3rem; padding:.45rem; background:#0f1b27; border:1px solid #263849; border-radius:.8rem;
+  max-height:72dvh; overflow:auto; position:sticky; top:.5rem; }
+.admin-layout > nav button { text-align:left; color:#d5e0ed; white-space:nowrap; padding:.55rem .7rem; }
+.admin-layout > nav button[aria-current="page"] { color:#ffe3a7; border-color:#9c7945; background:#2b2926; }
+.admin-main { min-width:0; }
+.admin-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:.65rem; margin:.8rem 0; }
+.admin-metrics article,.admin-card { border:1px solid #2a3c4d; border-radius:.75rem; background:#101c29; padding:.85rem; min-width:0; overflow-wrap:anywhere; }
+.admin-metrics small,.admin-table small,.admin-item small { display:block; color:#aab8c7; }
+.admin-metrics strong { display:block; font-size:clamp(1.05rem,3vw,1.55rem); margin-top:.45rem; }
+.admin-card h3 { margin:.25rem 0 .45rem; }
+.admin-card + .admin-card,.admin-item + .admin-item { margin-top:.7rem; }
+.admin-item { border-top:1px solid #243b4d; padding:.55rem 0; }
+.admin-card dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr)); gap:.55rem; margin:.6rem 0; }
+.admin-field dt { color:#a8b8cb; font-size:.8rem; }
+.admin-field dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.admin-chart { list-style:none; padding:0; margin:.4rem 0; max-height:18rem; overflow:auto; }
+.admin-chart li { display:grid; grid-template-columns:6.7rem 1fr auto; align-items:center; gap:.55rem; padding:.2rem 0; font-size:.86rem; }
+.admin-chart meter { width:100%; min-width:0; accent-color:#ccad6d; }
+.admin-table-wrap { max-width:100%; overflow:auto; border:1px solid #263849; border-radius:.7rem; }
+.admin-table { border-collapse:collapse; width:100%; min-width:35rem; background:#101c29; font-size:.9rem; }
+.admin-table :is(td,th) { text-align:left; border-bottom:1px solid #263849; padding:.6rem; font-weight:normal; }
+.admin-table th { font-weight:650; }
+.admin-table thead th { background:#152637; }
+.admin-table pre,.admin-pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.admin-filters,.admin-actions { display:flex; flex-wrap:wrap; align-items:end; gap:.5rem; margin:.55rem 0; }
+.admin-filters label { flex:1 1 9rem; min-width:0; }
+.admin-filters :is(input,select),.admin-form :is(input:not([type=checkbox]),select,textarea) { width:100%; min-width:0; max-width:100%; padding:.45rem; }
+.admin-filters button { flex:0 0 auto; }
+.admin-stack { display:grid; gap:.7rem; }
+.admin-form { display:grid; gap:.65rem; margin-bottom:.7rem; }
+.admin-error { color:#ffb1ad; }
+[data-admin-status]:empty,[data-assistance-status]:empty { display:none; }
+.platform-announcement { margin:.55rem 0; border-left:3px solid #c9ab6a; padding:.6rem .8rem; background:#1b2735; overflow-wrap:anywhere; }
+.platform-announcement p { white-space:pre-wrap; margin:.25rem 0 0; }
+@media(max-width:720px) {
+  .admin-layout { grid-template-columns:minmax(0,1fr); }
+  .admin-layout > nav { position:static; flex-direction:row; max-height:none; overflow:auto; }
+  .admin-filters label { flex:1 1 9rem; }
+  .admin-table { min-width:0; table-layout:fixed; }
+  .admin-table :is(td,th) { padding:.42rem; overflow-wrap:anywhere; }
+  .admin-table thead th:first-child { width:37%; }
+  .admin-table thead th:last-child { width:23%; }
+  .admin-table td button { max-width:100%; padding:.42rem; }
+}

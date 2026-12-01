@@ -140,6 +140,8 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
         return reply(null);
       }
       if(['lit_evaluate_my_achievements','lit_replace_my_profile_details','lit_replace_my_taxonomy_v2_preferences','lit_replace_work_taxonomy'].includes(rpc))return reply(null);
+      if(rpc==='lit_admin_access')return reply({});
+      if(rpc==='lit_platform_notice')return reply({announcements:[],maintenance:false,public_beta:false});
       failures.push(`Unhandled RPC fixture: ${rpc}`);
       return reply({message:`Unhandled fixture RPC ${rpc}`},500);
     }

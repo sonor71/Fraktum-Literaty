@@ -46,6 +46,12 @@ npm run build
 
 Для собственного бота доступны [Портал разработчика и примеры](BOT_DEVELOPMENT.md), [REST API](BOT_API.md), [Gateway](BOT_GATEWAY.md) и [адаптер обработчиков Discord](DISCORD_BOT_MIGRATION.md).
 
+## Администрирование v0.26
+
+Серверные полномочия открывают пункт «Управление платформой». Поддержка, апелляции, статусы верификации и запросы по данным доступны в разделе «Помощь и решения».
+
+[Архитектура](ADMINISTRATION_ARCHITECTURE.md) · [Назначение владельца и локальная БД](ADMINISTRATION_BOOTSTRAP.md) · [Матрица ролей](ADMINISTRATION_PERMISSIONS.md) · [Проверки](ADMINISTRATION_TEST_REPORT.md)
+
 ## Проверки
 
 ```bash

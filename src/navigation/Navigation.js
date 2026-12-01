@@ -1,4 +1,4 @@
-export const NAVIGATION_PAGES=new Set(['home','evaluate','evaluation','read','work','reader','library','create','notes','communities','community','developers','messages','profile','analytics','admin','feedback']);
+export const NAVIGATION_PAGES=new Set(['home','evaluate','evaluation','read','work','reader','library','create','notes','communities','community','developers','messages','profile','analytics','admin','assistance','feedback']);
 export const POST_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const COMMUNITY_PATH=/^\/community\/([a-z0-9][a-z0-9-]{1,47}[a-z0-9])(?:\/(overview|feed|discussions|chat|books|members|events|projects|voice|wiki|bots|info|manage)(?:\/([a-z0-9][a-z0-9-]{1,63}))?)?\/?$/i;
