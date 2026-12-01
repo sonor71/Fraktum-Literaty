@@ -276,6 +276,23 @@ export async function fetchCloudPost(postId){
   return hydrated[0]||null;
 }
 
+const postAssetLinks=new Map();
+async function signPostAsset(path){
+  const actor=session?.user?.id||'guest';
+  const key=actor+'/'+path;
+  const cached=postAssetLinks.get(key);
+  if(cached?.until>Date.now())return cached.request;
+  if(postAssetLinks.size>=600)postAssetLinks.delete(postAssetLinks.keys().next().value);
+  const encoded=String(path).split('/').map(encodeURIComponent).join('/');
+  const request=fetch(`${SUPABASE_URL}/storage/v1/object/sign/lit-post-media/${encoded}`,{
+    method:'POST',headers:authHeaders(),body:JSON.stringify({expiresIn:120})
+  }).then(response=>parse(response,'Supabase Storage')).then(value=>
+    storageSignedUrl(SUPABASE_URL,value?.signedURL||value?.signedUrl,'lit-post-media')).catch(()=>{
+      postAssetLinks.delete(key);return '';
+    });
+  postAssetLinks.set(key,{request,until:Date.now()+100_000});
+  return request;
+}
 async function hydrateCloudPosts(posts){
   if(!posts?.length)return [];
   const postIds=posts.map(p=>p.id);const authorIds=[...new Set(posts.map(p=>p.author_id))];
@@ -286,9 +303,10 @@ async function hydrateCloudPosts(posts){
     rest(`lit_comments?post_id=in.(${inFilter(postIds)})&select=id,post_id`)
   ]);
   const profileMap=Object.fromEntries((profiles||[]).map(p=>[p.id,p]));
+  const attachments=await Promise.all((media||[]).map(async item=>({...item,url:await signPostAsset(item.storage_path)})));
   return posts.map(p=>{
     const prof=profileMap[p.author_id]||{};
-    const pm=(media||[]).filter(m=>m.post_id===p.id).map(m=>({...m,url:publicObjectUrl('lit-post-media',m.storage_path)}));
+    const pm=attachments.filter(item=>item.post_id===p.id&&item.url);
     return {id:`cloud:${p.id}`,cloudId:p.id,cloud:true,authorId:p.author_id,author:prof.nickname||prof.username||'Пользователь',username:prof.username||'',avatar:prof.avatar_path?publicObjectUrl('lit-avatars',prof.avatar_path):'',role:prof.account_role==='author'?'Автор':'Читатель',text:p.body||'',postType:p.post_type,workId:p.work_id||null,media:pm,likes:(likes||[]).filter(x=>x.post_id===p.id).length,comments:(comments||[]).filter(x=>x.post_id===p.id).length,createdAt:p.created_at};
   });
 }
@@ -301,7 +319,7 @@ export async function createCloudPost({text,files=[]}){
   for(const file of files){
     const safe=file.name.replace(/[^a-zA-Z0-9._-]+/g,'-');
     const path=`${session.user.id}/${post.id}/${Date.now()}-${order}-${safe}`;
-    await uploadPublicMedia('lit-post-media',path,file);
+    await uploadMedia('lit-post-media',path,file);
     await rest('lit_post_media',{method:'POST',body:{post_id:post.id,media_type:file.type.startsWith('video/')?'video':'image',storage_path:path,sort_order:order,alt_text:file.name}});
     order++;
   }
@@ -360,40 +378,18 @@ export async function markAllNotificationsRead(){
   await ensureSession();const me=session?.user?.id;if(!me)return;
   return rest(`lit_notifications?user_id=eq.${me}&read_at=is.null`,{method:'PATCH',body:{read_at:new Date().toISOString()},headers:{Prefer:'return=minimal'}});
 }
-export async function createReport({targetType,targetId,reason,details=''}){
-  await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Сначала войдите');
-  const rows=await rest('lit_reports',{method:'POST',body:{reporter_id:me,target_type:String(targetType||'content'),target_id:String(targetId||''),reason:String(reason||'Другое'),details:String(details||'')},headers:{Prefer:'return=representation'}});
-  return rows?.[0]||null;
+export function createReport({targetType,targetId,reason,details='',originalUrl='',disputedUrl='',standing='',operation=crypto.randomUUID()}){
+  const id=String(targetId||'').replace(/^(?:cloud:|cloud-review:)/,'');
+  return rpc('lit_account_portal',{p_action:'report.create',p_operation:operation,
+    p_data:{kind:targetType,id,category:reason,details,original_url:originalUrl,disputed_url:disputedUrl,standing}});
 }
-export async function fetchModerationReports(){
-  await ensureSession();
-  return rest('lit_reports?select=*&order=created_at.desc&limit=100');
-}
-export async function setModerationReportStatus(id,status){
-  await ensureSession();
-  const patch={status};if(['resolved','dismissed'].includes(status))patch.resolved_at=new Date().toISOString();
-  const rows=await rest(`lit_reports?id=eq.${encodeURIComponent(id)}`,{method:'PATCH',body:patch,headers:{Prefer:'return=representation'}});
-  if(!rows?.[0]?.id)throw new Error('Сервер не подтвердил изменение жалобы');
-  return rows[0];
-}
-export async function requestAuthorVerification(note=''){
-  await ensureSession();const me=session?.user?.id;if(!me)throw new Error('Сначала войдите');
-  const rows=await rest('lit_author_verification_requests',{method:'POST',body:{user_id:me,note:String(note||'')},headers:{Prefer:'return=representation'}});
-  return rows?.[0]||null;
+export function requestAuthorVerification(note='',links=[],operation=crypto.randomUUID()){
+  return rpc('lit_account_portal',{p_action:'author.submit',p_operation:operation,p_data:{body:note,links}});
 }
 export async function fetchMyVerificationRequests(){
   await ensureSession();const me=session?.user?.id;if(!me)return [];
   return rest(`lit_author_verification_requests?user_id=eq.${me}&select=*&order=created_at.desc&limit=10`);
 }
-export async function fetchVerificationRequests(){
-  await ensureSession();
-  return rest('lit_author_verification_requests?select=*&order=created_at.desc&limit=100');
-}
-export async function resolveAuthorVerification(id,status){
-  const rows=await rpc('lit_resolve_author_verification',{p_request:id,p_status:status});
-  return Array.isArray(rows)?rows[0]:rows;
-}
-
 
 // ---- Cloud literature core: works, versions, reviews and reading progress ----
 const kindToDb=(kind)=>({Роман:'novel',Повесть:'novella',Рассказ:'story',Стихотворение:'poem',Фрагмент:'other'}[kind]||'other');

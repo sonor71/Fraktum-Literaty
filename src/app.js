@@ -1,3 +1,7 @@
+import {mountAdministration} from './administration/AdminWorkspace.js';
+import {mountAssistance} from './administration/Assistance.js';
+import {administrationApi} from './administration/AdministrationApi.js';
+import {options as adminOptions} from './administration/AdminViews.js';
 import {mountCommunity} from './communities/CommunityController.js';
 import {communityApi} from './communities/CommunityApi.js';
 import {mountCollaborationPane} from './editor/CollaborationPane.js';
@@ -17,7 +21,7 @@ import {ANNOTATION_TYPES,FEEDBACK_CATEGORIES} from './data.js';
 import * as pages from './pages.js';
 import {esc,modal,toast} from './ui.js';
 import {showFeedback,withOperation} from './feedback/OperationFeedback.js';
-import {ensureSession,getSession,signOut,getMyProfile,updateMyProfile,fetchPublicFeed,createCloudPost,toggleCloudPostLike,fetchPostComments,createCloudComment,setCloudCommentReaction,isCloudAuthenticated,requestOtp,verifyOtp,createMyProfile,checkServerConnection,findProfileByUsername,getOrCreateDirectConversation,getConversationPeer,createCloudCall,fetchIncomingCalls,getCloudCall,setCloudCallStatus,sendCloudCallSignal,fetchCloudCallSignals,fetchNotifications,markNotificationRead,markAllNotificationsRead,createReport,fetchModerationReports,setModerationReportStatus,requestAuthorVerification,fetchMyVerificationRequests,fetchVerificationRequests,resolveAuthorVerification,fetchCloudLiterature,saveCloudStudioDraft,signWorkAsset,saveCloudReview,setCloudReviewReaction,saveCloudReadingProgress,uploadWorkAsset,publicObjectUrl,fetchDiscoveryCatalogs,fetchMyProfileDetails,replaceMyProfileDetails,uploadProfileMedia,createEvaluationSession,completeEvaluationItem,fetchEvaluationCatalog,createCloudAnnotation,deleteCloudAnnotation,fetchAuthorFeedback,rpc} from './cloud.js';
+import {ensureSession,getSession,signOut,getMyProfile,updateMyProfile,fetchPublicFeed,createCloudPost,toggleCloudPostLike,fetchPostComments,createCloudComment,setCloudCommentReaction,isCloudAuthenticated,requestOtp,verifyOtp,createMyProfile,checkServerConnection,findProfileByUsername,getOrCreateDirectConversation,getConversationPeer,createCloudCall,fetchIncomingCalls,getCloudCall,setCloudCallStatus,sendCloudCallSignal,fetchCloudCallSignals,fetchNotifications,markNotificationRead,markAllNotificationsRead,createReport,requestAuthorVerification,fetchMyVerificationRequests,fetchCloudLiterature,saveCloudStudioDraft,signWorkAsset,saveCloudReview,setCloudReviewReaction,saveCloudReadingProgress,uploadWorkAsset,publicObjectUrl,fetchDiscoveryCatalogs,fetchMyProfileDetails,replaceMyProfileDetails,uploadProfileMedia,createEvaluationSession,completeEvaluationItem,fetchEvaluationCatalog,createCloudAnnotation,deleteCloudAnnotation,fetchAuthorFeedback,rpc} from './cloud.js';
 import {AssetService} from './editor/AssetService.js';
 import {CallSession,CALL_STATUS_LABELS} from './CallSession.js';
 import {chapterRange,duplicateChapter,duplicatePage,pageLabel} from './editor/StudioStructure.js';
@@ -180,9 +184,9 @@ function render(){
   if(pendingCompositions.size)editorRoot.commit();
   pendingCompositions.clear();
   activeTextEditor=null;
-  if(!authReady){detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
-  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachCommunity();detachCollaboration();workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
-  const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,developers:pages.developerPortal,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,feedback:pages.feedbackPage};
+  if(!authReady){detachAdministration();detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
+  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachAdministration();detachCommunity();detachCollaboration();workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
+  const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,developers:pages.developerPortal,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,assistance:pages.assistancePage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();
   const previouslyFocused=document.activeElement;
@@ -213,6 +217,7 @@ function render(){
   chat.mount();
   attachCollaboration();
   attachCommunity();
+  attachAdministration();
 }
 
 function toggleChatPanel(){
@@ -1890,7 +1895,7 @@ function cloudUserFrom(profile,authUser,fallback={}){
     role:(profile?.account_role==='author'&&profile?.author_verified)?'author':'reader',
     requestedRole:profile?.account_role||fallback.role||'reader',
     verified:!!profile?.author_verified,
-    isAdmin:!!profile?.is_admin,
+    isAdmin:false,
     xp:profile?.xp||0,
     reputation:profile?.reviewer_reputation||0,
     bio:profile?.bio??fallback.bio??'',currentStatus:profile?.current_status??fallback.currentStatus??'',interests:profile?.interests??fallback.interests??[],favoriteTopics:profile?.favorite_topics??fallback.favoriteTopics??[],
@@ -1977,8 +1982,9 @@ async function handleOtpVerify(e){
     }
     const user=cloudUserFrom(profile,auth.user,fallback);
     await refreshIdentityData(user);
+    await refreshAdministrationAccess(user);
     update(s=>{s.user=user;s.ui.page='home';s.cloud={...(s.cloud||{}),connected:true,serverOnline:true,lastSync:new Date().toISOString(),error:null};});
-    signupRole=null;loginMode=false;otpPending=null;forceAuthScreen=false;await refreshCloudLiterature();await refreshCloudFeed();await refreshCloudChats(false);await refreshNotifications(false);if(user.isAdmin)await refreshAdminData(false);startCloudPolling();render();await restoreLocation({initial:true});
+    signupRole=null;loginMode=false;otpPending=null;forceAuthScreen=false;await refreshCloudLiterature();await refreshCloudFeed();await refreshCloudChats(false);await refreshNotifications(false);startCloudPolling();render();await restoreLocation({initial:true});
   }catch(err){showFeedback(`Код не подтверждён: ${err.message}`);}
 }
 
@@ -2058,20 +2064,41 @@ async function refreshNotifications(renderIfChanged=false){
     if(renderIfChanged&&prevUnread!==nextUnread){const bell=document.querySelector('.notification-bell');if(bell){bell.classList.toggle('has-unread',nextUnread>0);bell.innerHTML=`🔔${nextUnread?`<i>${nextUnread>99?'99+':nextUnread}</i>`:''}`;}}
   }catch(err){reportSyncIssue('notifications',err);}
 }
-async function refreshAdminData(renderAfter=false){
-  if(!state.user?.isAdmin||!isCloudAuthenticated())return;
-  try{
-    const [reports,verification]=await Promise.all([fetchModerationReports(),fetchVerificationRequests()]);
-    update(s=>{s.moderationReports=reports||[];s.verificationRequests=verification||[];},{persist:false});
-    if(renderAfter)render();
-  }catch(err){reportSyncIssue('admin sync',err);}
+async function refreshAdministrationAccess(user){
+  const [rights,notice]=await Promise.allSettled([administrationApi.access(),administrationApi.notice()]);
+  user.isAdmin=rights.status==='fulfilled'&&Boolean(rights.value?.role);
+  if(notice.status==='fulfilled'&&!Array.isArray(notice.value))update(s=>s.platformNotice=notice.value,{persist:false});
+}
+let activeAdministration;
+function detachAdministration(){
+  activeAdministration?.close();activeAdministration=null;
+}
+function attachAdministration(){
+  const host=app.querySelector('#administrationHost');
+  const actor=state.user?.id,area=host?.dataset.area;
+  if(host&&actor&&activeAdministration?.actor===actor&&activeAdministration.area===area){
+    host.replaceWith(activeAdministration.host);return;
+  }
+  detachAdministration();
+  if(host&&actor){
+    const mount=area==='admin'?mountAdministration:mountAssistance;
+    activeAdministration={host,actor,area,close:mount(host,administrationApi,actor)};
+  }
 }
 function notificationCenter(){
   const items=state.notifications||[];
   openModal(`<div class="notification-center"><div class="row spread"><div><span class="eyebrow">FRAKTUM</span><h2>Уведомления</h2></div>${items.some(n=>!n.read_at)?`<button data-action="notifications-read-all">Прочитать всё</button>`:''}</div><div class="notification-list">${items.length?items.map(n=>`<button class="notification-item ${n.read_at?'':'unread'}" data-action="notification-open" data-id="${n.id}" data-kind="${esc(n.entity_type||'')}" data-entity="${esc(n.entity_id||'')}"><span>${n.kind==='message'?'💬':n.kind==='review'?'✍':n.kind==='comment'?'↩':n.kind==='reaction'?'♥':'●'}</span><div><b>${esc(n.title)}</b><p>${esc(n.body||'')}</p><small>${new Date(n.created_at).toLocaleString('ru-RU')}</small></div></button>`).join(''):'<div class="empty"><h3>Новых событий нет</h3><p>Комментарии, рецензии и сообщения появятся здесь.</p></div>'}</div></div>`,'wide');
 }
 function reportDialog(targetType,targetId){
-  openModal(`<h2>Пожаловаться</h2><p class="muted">Жалоба попадёт в закрытую очередь модерации FRAKTUM.</p><form id="reportForm"><input type="hidden" name="targetType" value="${esc(targetType)}"><input type="hidden" name="targetId" value="${esc(targetId)}"><label>Причина<select name="reason"><option>Спам</option><option>Оскорбления</option><option>Нарушение авторских прав</option><option>Опасный или запрещённый контент</option><option>Другое</option></select></label><label>Комментарий<textarea name="details" rows="4" placeholder="Что произошло?"></textarea></label><button class="primary wide">Отправить жалобу</button></form>`);
+  openModal(`<h2>Пожаловаться</h2><form id="reportForm" data-operation="${crypto.randomUUID()}">
+    <input type="hidden" name="targetType" value="${esc(targetType)}"><input type="hidden" name="targetId" value="${esc(targetId)}">
+    <label>Категория<select name="reason">${adminOptions(['spam','fraud','harassment','threats','privacy','copyright','age','illegal','impersonation','abuse','other'],'other')}</select></label>
+    <label>Что произошло<textarea name="details" rows="4" maxlength="6000"></textarea></label>
+    <fieldset data-report-copyright hidden><legend>Авторские права</legend><label>Оригинал<input type="url" name="originalUrl"></label>
+      <label>Спорный материал<input type="url" name="disputedUrl"></label><label>Ваши полномочия<textarea name="standing" rows="2" maxlength="1600"></textarea></label></fieldset>
+    <button class="primary wide">Отправить жалобу</button></form>`);
+  const form=document.querySelector('#reportForm');
+  form?.elements.reason.addEventListener('change',()=>{form.querySelector('[data-report-copyright]').hidden=form.elements.reason.value!=='copyright';});
 }
 function publishChecklistDialog(values=null){
   const work=captureStudioDraft();
@@ -2354,7 +2381,7 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='cloud-login'){forceAuthScreen=true;loginMode=true;signupRole=null;otpPending=null;render();return;}
   if(action==='cloud-logout'){const current=captureStudioDraft();if(current?.recovery)recordStudioDraft(current);for(const timer of studioTimers.values())clearTimeout(timer);studioTimers.clear();stopCloudPolling();if(activeRtc)await finishLocalCall(false);if(groupCall?.active)await groupCall.close();try{await signOut();}finally{update(s=>{s.user=null;s.collaborationProjects=[];s.studioWorks=[];s.works=[];s.reviews=[];s.posts=[];s.chatThreads=[];s.peopleDirectory=[];s.friends=[];s.cloud={...(s.cloud||{}),connected:false};},{persist:false});workImages.setActor(null);loginMode=true;forceAuthScreen=false;render();}return;}
   if(action==='back-onboarding'){signupRole=null;otpPending=null;render();return;}
-  if(action==='navigate'){if(el.dataset.page==='admin')await refreshAdminData(false);if(el.dataset.page==='feedback')await refreshAuthorFeedback();return go(el.dataset.page);}
+  if(action==='navigate'){if(el.dataset.page==='feedback')await refreshAuthorFeedback();return go(el.dataset.page);}
   if(action==='toggle-sidebar'){const open=!state.ui.sidebarOpen;update(s=>s.ui.sidebarOpen=open,{persist:false});app.querySelector('.app-shell')?.classList.toggle('sidebar-is-open',open);app.querySelector('.sidebar')?.classList.toggle('open',open);app.querySelector('.sidebar-backdrop')?.classList.toggle('show',open);return;}
   if(action==='start-evaluation') return startEvaluation();
   if(action==='evaluation-session-dialog') return evaluationSessionDialog();
@@ -2387,11 +2414,8 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='open-post') return postDialog();
   if(action==='open-notifications'){await refreshNotifications(false);notificationCenter();return;}
   if(action==='notifications-read-all'){await markAllNotificationsRead();await refreshNotifications(false);notificationCenter();return;}
-  if(action==='notification-open'){await markNotificationRead(el.dataset.id);await refreshNotifications(false);closeModal();if(el.dataset.kind==='community'&&el.dataset.entity)return go('community',{route:{selectedCommunityId:el.dataset.entity,communitySection:'overview'}});if(el.dataset.kind==='conversation'&&el.dataset.entity){update(s=>{s.ui.selectedChatId=el.dataset.entity;s.ui.page='messages';},{persist:false});await refreshCloudChats(false);}render();return;}
+  if(action==='notification-open'){await markNotificationRead(el.dataset.id);await refreshNotifications(false);closeModal();if(el.dataset.kind==='assistance')return go('assistance');if(el.dataset.kind==='community'&&el.dataset.entity)return go('community',{route:{selectedCommunityId:el.dataset.entity,communitySection:'overview'}});if(el.dataset.kind==='conversation'&&el.dataset.entity){update(s=>{s.ui.selectedChatId=el.dataset.entity;s.ui.page='messages';},{persist:false});await refreshCloudChats(false);}render();return;}
   if(action==='report-content') return reportDialog(el.dataset.targetType||'content',el.dataset.targetId||'');
-  if(action==='refresh-admin'){await refreshAdminData(true);return;}
-  if(action==='moderation-status'){await setModerationReportStatus(el.dataset.id,el.dataset.status);await refreshAdminData(true);return;}
-  if(action==='resolve-verification'){await resolveAuthorVerification(el.dataset.id,el.dataset.status);await refreshAdminData(true);return;}
   if(action==='open-post-comments') return postCommentsDialog(el.dataset.id);
   if(action==='react-post-comment') return reactPostComment(el.dataset.post,el.dataset.id,el.dataset.kind);
   if(action==='like-post') return likePost(el.dataset.id);
@@ -2542,8 +2566,8 @@ app.addEventListener('submit',withOperation(async e=>{
   if(e.target.id==='evaluationPublishForm'){e.preventDefault();const excerpt=String(new FormData(e.target).get('excerpt')||'');await saveWork('evaluation',excerpt);}
   if(e.target.id==='reviewForm'){e.preventDefault();await submitReview(new FormData(e.target));}
   if(e.target.id==='postForm'){e.preventDefault();await submitPost(new FormData(e.target));}
-  if(e.target.id==='reportForm'){e.preventDefault();const fd=new FormData(e.target);try{const report=await createReport({targetType:fd.get('targetType'),targetId:fd.get('targetId'),reason:fd.get('reason'),details:fd.get('details')});if(!report?.id)throw new Error('Сервер не подтвердил создание жалобы');closeModal();notify('Жалоба отправлена модерации');}catch(err){showFeedback(`Не удалось отправить жалобу: ${err.message}`);}}
-  if(e.target.id==='authorVerificationForm'){e.preventDefault();const fd=new FormData(e.target);try{await requestAuthorVerification(String(fd.get('note')||''));closeModal();notify('Заявка отправлена. После проверки статус обновится.');}catch(err){showFeedback(`Не удалось отправить заявку: ${err.message}`);}}
+  if(e.target.id==='reportForm'){e.preventDefault();const fd=new FormData(e.target);try{const report=await createReport({...Object.fromEntries(fd),operation:e.target.dataset.operation});if(!report?.id)throw new Error('Сервер не подтвердил создание жалобы');closeModal();notify('Жалоба отправлена модерации');}catch(err){showFeedback(`Не удалось отправить жалобу: ${err.message}`);}}
+  if(e.target.id==='authorVerificationForm'){e.preventDefault();const fd=new FormData(e.target);try{await requestAuthorVerification(String(fd.get('note')||''),String(fd.get('links')||'').split('\n').map(value=>value.trim()).filter(Boolean),e.target.dataset.operation);closeModal();notify('Заявка отправлена. После проверки статус обновится.');}catch(err){showFeedback(`Не удалось отправить заявку: ${err.message}`);}}
   if(e.target.id==='postCommentForm'){e.preventDefault();await submitPostComment(new FormData(e.target));}
   if(e.target.id==='evaluationFiltersForm'){e.preventDefault();await saveEvaluationFilters(new FormData(e.target));}
   if(e.target.id==='evaluationSessionForm'){e.preventDefault();await beginEvaluationSession(new FormData(e.target));}
@@ -2641,7 +2665,7 @@ async function endCall(updateServer=true){
 function switchRole(){
   if(state.user.role==='author'){ notify('Автор уже имеет все возможности читателя.'); return; }
   if(state.user.verified){ update(s=>{s.user.role='author';s.ui.page='create';});render();return; }
-  openModal(`<h2>Стать автором</h2><p>Для закрытой beta мы используем ручную верификацию: заявка попадает администратору FRAKTUM. Документы на сайте не хранятся.</p><form id="authorVerificationForm"><label>Коротко о себе<textarea name="note" rows="5" placeholder="Что вы пишете, есть ли уже опубликованные тексты или профиль автора"></textarea></label><button class="primary wide">Отправить заявку</button></form>`);
+  openModal(`<h2>Стать автором</h2><p>Для закрытой beta мы используем ручную верификацию: заявка попадает администратору FRAKTUM. Документы на сайте не хранятся.</p><form id="authorVerificationForm" data-operation="${crypto.randomUUID()}"><label>Коротко о себе<textarea name="note" rows="5" placeholder="Что вы пишете, есть ли уже опубликованные тексты или профиль автора" minlength="10" maxlength="6000" required></textarea></label><label>Ссылки на публикации<textarea name="links" rows="2"></textarea></label><button class="primary wide">Отправить заявку</button></form>`);
 }
 
 function openWorkDetails(id){
@@ -2897,8 +2921,9 @@ async function bootstrap(){
       if(profile){
         const user=cloudUserFrom(profile,auth.user,state.user?.id===auth.user.id?state.user:{});
         await refreshIdentityData(user);
+        await refreshAdministrationAccess(user);
         update(s=>{s.user=user;s.cloud={...(s.cloud||{}),connected:true,serverOnline:true};},{persist:true});
-        await refreshCloudLiterature();await refreshCloudFeed();await refreshCloudChats(false);await refreshNotifications(false);if(user.isAdmin)await refreshAdminData(false);startCloudPolling();
+        await refreshCloudLiterature();await refreshCloudFeed();await refreshCloudChats(false);await refreshNotifications(false);startCloudPolling();
       }else update(s=>s.user=null,{persist:false});
     }catch(err){
       reportSyncIssue('Загрузка профиля',err);

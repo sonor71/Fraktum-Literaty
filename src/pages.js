@@ -100,7 +100,7 @@ export function shell(content){
   const serverOnline=!!state.cloud?.serverOnline;
   const nav=[
     ['home','Главная'],['evaluate','Оценить'],['read','Читать'],['library','Библиотека'],['communities','Сообщества'],
-    [author?'create':'notes',author?'Создать':'Мои заметки'],...(author?[['feedback','Обратная связь']]:[]),['messages','Сообщения'],
+    [author?'create':'notes',author?'Создать':'Мои заметки'],...(author?[['feedback','Обратная связь']]:[]),['messages','Сообщения'],['assistance','Поддержка'],
     ...(u.isAdmin?[['admin','Админ-панель']]:[])
   ];
   const unread=(state.notifications||[]).filter(n=>!n.read_at).length;
@@ -165,10 +165,17 @@ function launchChecklist(){
   return `<section class="card launch-checklist"><div class="row spread"><div><span class="eyebrow">Первый запуск</span><h3>Настройте FRAKTUM под себя</h3></div><b>${pct}%</b></div>${progress(pct)}<div class="checklist-items">${items.map(([label,ok])=>`<span class="${ok?'done':''}">${ok?'✓':'○'} ${esc(label)}</span>`).join('')}</div></section>`;
 }
 
+function platformAnnouncements(){
+  const packet=state.platformNotice;
+  if(!packet)return '';
+  return (packet.maintenance?'<aside class="platform-announcement"><b>Техническое обслуживание FRAKTUM</b><p>Некоторые операции временно приостановлены. Черновики можно сохранять.</p></aside>':'')+
+    (packet.announcements||[]).map(item=>`<aside class="platform-announcement"><small>Официальное объявление FRAKTUM</small>
+      <h3>${esc(item.title)}</h3><p>${esc(item.body)}</p></aside>`).join('');
+}
 export function home(){
   const u=me();
   const recommended=getRecommendations().slice(0,3);
-  return shell(`<div class="page-head"><div><h1>Главная</h1><p>Социальная лента: посты, обновления произведений и сообщества.</p></div><button class="primary" data-action="open-post">+ Пост</button></div>
+  return shell(`${platformAnnouncements()}<div class="page-head"><div><h1>Главная</h1><p>Социальная лента: посты, обновления произведений и сообщества.</p></div><button class="primary" data-action="open-post">+ Пост</button></div>
     <div class="dashboard-grid"><section class="stack">
       ${launchChecklist()}
       ${state.posts.length?state.posts.map(postCard).join(''):empty('Лента пока пуста','Опубликуйте первый пост или подпишитесь на авторов.')}
@@ -404,16 +411,10 @@ export function profilePage(){ return shell(profileView()); }
 export function feedbackPage(){ return shell(feedbackView()); }
 
 export function adminPage(){
-  const u=me();
-  if(!u?.isAdmin) return home();
-  const reports=state.moderationReports||[];
-  const verification=state.verificationRequests||[];
-  const open=reports.filter(r=>r.status==='open'||r.status==='reviewing');
-  const pending=verification.filter(r=>r.status==='pending');
-  return shell(`<div class="page-head"><div><span class="eyebrow">Closed Beta Control</span><h1>Админ-панель</h1><p>Минимальная рабочая модерация перед запуском: жалобы и ручная верификация авторов.</p></div><button data-action="refresh-admin">Обновить</button></div>
-  <div class="admin-stats"><article class="card"><b>${open.length}</b><span>открытых жалоб</span></article><article class="card"><b>${pending.length}</b><span>заявок авторов</span></article><article class="card"><b>${reports.filter(r=>r.status==='resolved').length}</b><span>решено</span></article></div>
-  <div class="admin-grid"><section class="card"><div class="row spread"><h2>Жалобы</h2><span>${reports.length}</span></div>${reports.length?reports.map(r=>`<article class="moderation-item"><div class="row spread"><b>${esc(r.target_type)} · ${esc(r.reason)}</b><span class="status-pill ${esc(r.status)}">${esc(r.status)}</span></div><p>${esc(r.details||'Без дополнительного комментария')}</p><small>${new Date(r.created_at).toLocaleString('ru-RU')}</small><div class="actions">${r.status!=='resolved'?`<button data-action="moderation-status" data-id="${r.id}" data-status="reviewing">В работу</button><button class="primary" data-action="moderation-status" data-id="${r.id}" data-status="resolved">Решено</button>`:''}<button data-action="moderation-status" data-id="${r.id}" data-status="dismissed">Отклонить</button></div></article>`).join(''):empty('Жалоб нет','Очередь модерации пуста.')}</section>
-  <section class="card"><div class="row spread"><h2>Верификация авторов</h2><span>${pending.length}</span></div>${verification.length?verification.map(r=>`<article class="moderation-item"><div class="row spread"><b>Заявка ${esc(r.id.slice(0,8))}</b><span class="status-pill ${esc(r.status)}">${esc(r.status)}</span></div><p>${esc(r.note||'Пользователь хочет публиковать произведения.')}</p><small>${new Date(r.created_at).toLocaleString('ru-RU')}</small>${r.status==='pending'?`<div class="actions"><button class="primary" data-action="resolve-verification" data-id="${r.id}" data-status="approved">Подтвердить</button><button data-action="resolve-verification" data-id="${r.id}" data-status="rejected">Отклонить</button></div>`:''}</article>`).join(''):empty('Заявок нет','Новые заявки авторов появятся здесь.')}</section></div>`);
+  return shell('<section id="administrationHost" class="admin-space" data-area="admin"></section>');
+}
+export function assistancePage(){
+  return shell('<section id="administrationHost" class="admin-space" data-area="assistance"></section>');
 }
 
 export function analyticsPage(){
