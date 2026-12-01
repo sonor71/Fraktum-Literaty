@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+: "${LIT_DEPLOY_DIR:?Set a clean target directory}" "${LIT_BACKUP_SIGNER:?Set the trusted signing fingerprint}"
+: "${LIT_COMPOSE_PROJECT:?Choose a new Compose project for the clean restore}"
+[[ $# == 1 && -r $1 && "$LIT_BACKUP_SIGNER" =~ ^[0-9A-Fa-f]{40,64}$ ]] || { echo 'Provide a signed backup archive' >&2; exit 1; }
+[[ "$LIT_COMPOSE_PROJECT" == literary-restore-* ]] || { echo 'Choose an isolated literary-restore-* project' >&2; exit 1; }
+[[ ! -e "$LIT_DEPLOY_DIR/restore-complete" ]] || { echo 'This target already holds a restored instance' >&2; exit 1; }
+stack=("$here/stack" --profile literary --profile ops)
+[[ $("${stack[@]}" ps --services --status running) == db ]] || { echo 'Only the fresh database service may be running' >&2; exit 1; }
+clean=$("${stack[@]}" exec -T db psql -X -At -U postgres -d postgres -c \
+  "SELECT NOT EXISTS(SELECT FROM pg_database WHERE datname='literary_restore') AND NOT EXISTS(SELECT FROM pg_tables WHERE left(tablename,4)='lit_' OR schemaname='lit_private') AND NOT EXISTS(SELECT FROM pg_class WHERE oid=to_regclass('auth.users'))")
+[[ $clean == t ]] || { echo 'Destination is not a clean platform database' >&2; exit 1; }
+start=$(date +%s)
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+gpg --batch --status-fd 3 --decrypt --output "$tmp/backup.tar" "$1" 3>"$tmp/signature"
+# Check the actual signer, including the primary fingerprint behind a subkey.
+awk -v signer="${LIT_BACKUP_SIGNER^^}" '$1=="[GNUPG:]" && $2=="VALIDSIG" && (toupper($3)==signer || toupper($NF)==signer) { ok=1 } END { exit !ok }' "$tmp/signature"
+[[ $(tar -tf "$tmp/backup.tar" | sort | tr '\n' ' ') == 'SHA256SUMS config.tar.gz database.dump manifest objects.tar ' ]] ||
+  { echo 'Backup archive has unexpected entries' >&2; exit 1; }
+tar -xf "$tmp/backup.tar" -C "$tmp" --no-same-owner --no-same-permissions
+(cd "$tmp" && sha256sum --check --strict SHA256SUMS)
+"${stack[@]}" run --rm --no-deps -T --entrypoint sh files -c 'test -z "$(ls -A /var/lib/storage)"'
+"${stack[@]}" exec -T db createdb -U postgres --template=template0 literary_restore
+"${stack[@]}" exec -T db pg_restore --exit-on-error --single-transaction -U postgres --dbname=literary_restore < "$tmp/database.dump"
+"${stack[@]}" run --rm --no-deps -T --entrypoint tar files -C /var/lib/storage -xf - < "$tmp/objects.tar"
+printf 'database=literary_restore\narchives_verified=yes\nrestored_elapsed_seconds=%s\n' "$(( $(date +%s) - start ))" > "$LIT_DEPLOY_DIR/restore-complete"
+cat "$LIT_DEPLOY_DIR/restore-complete"

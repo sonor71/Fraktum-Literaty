@@ -10,6 +10,7 @@ export const PUBLIC_RUNTIME_KEYS = [
   'VITE_TURN_USERNAME',
   'VITE_TURN_CREDENTIAL',
   'VITE_RTC_DEBUG',
+  'VITE_RTC_INDEPENDENT',
   'VITE_COLLABORATION_URL',
   'VITE_COMMUNICATION_URL'
 ];
@@ -71,9 +72,11 @@ export function createRuntimeConfig(environment) {
     throw new Error('Invalid VITE_SUPABASE_PUBLISHABLE_KEY: expected an sb_publishable_ key or legacy anon JWT');
   }
   config.VITE_ENABLE_DEMO_DATA = String(config.VITE_ENABLE_DEMO_DATA).toLowerCase() === 'true' ? 'true' : 'false';
+  config.VITE_RTC_INDEPENDENT = config.VITE_RTC_INDEPENDENT.toLowerCase() === 'true' ? 'true' : 'false';
   config.VITE_RTC_DEBUG = String(config.VITE_RTC_DEBUG).toLowerCase() === 'true' ? 'true' : 'false';
   const turnConfigured=['VITE_TURN_URL','VITE_TURN_USERNAME','VITE_TURN_CREDENTIAL'].some(key=>config[key]);
   if(turnConfigured){
+    if(config.VITE_RTC_INDEPENDENT==='true')throw new Error('Independent deployments require server-issued TURN credentials');
     for(const key of ['VITE_TURN_URL','VITE_TURN_USERNAME','VITE_TURN_CREDENTIAL']){
       if(!config[key])throw new Error(`Missing required TURN environment variable: ${key}`);
     }

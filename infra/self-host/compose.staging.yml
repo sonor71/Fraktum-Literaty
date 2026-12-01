@@ -1,0 +1,22 @@
+# Loopback only. Access a remote staging server through a restricted SSH tunnel.
+services:
+  web:
+    ports:
+      - "127.0.0.1:${LOCAL_WEB_PORT:-8843}:80"
+  auth:
+    environment:
+      GOTRUE_SMTP_HOST: mailpit
+      GOTRUE_SMTP_PORT: "1025"
+      GOTRUE_SMTP_ADMIN_EMAIL: literary@local.test
+      GOTRUE_SMTP_USER: ""
+      GOTRUE_SMTP_PASS: ""
+  mailpit:
+    image: axllent/mailpit:v1.28.3
+    ports:
+      - "127.0.0.1:${LOCAL_MAIL_PORT:-8825}:8025"
+    networks: [private, edge]
+  livekit:
+    ports:
+      - "127.0.0.1:${LOCAL_RTC_PORT:-8788}:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"

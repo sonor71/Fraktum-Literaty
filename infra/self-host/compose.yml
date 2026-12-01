@@ -1,0 +1,246 @@
+x-restart: &restart
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+services:
+  db:
+    <<: *restart
+    image: postgres:17.9-alpine
+    command: [postgres, -c, wal_level=logical, -c, shared_preload_libraries=pg_stat_statements, -c, max_connections=100]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?}
+      REST_DB_PASSWORD: ${REST_DB_PASSWORD:?}
+      STORAGE_DB_PASSWORD: ${STORAGE_DB_PASSWORD:?}
+      REALTIME_DB_PASSWORD: ${REALTIME_DB_PASSWORD:?}
+      COLLAB_DB_PASSWORD: ${COLLAB_DB_PASSWORD:?}
+      VOICE_DB_PASSWORD: ${VOICE_DB_PASSWORD:?}
+      BOT_DB_PASSWORD: ${BOT_DB_PASSWORD:?}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./db/01-platform.sql:/docker-entrypoint-initdb.d/01-platform.sql:ro
+      - ./db/02-service-roles.sql:/docker-entrypoint-initdb.d/02-service-roles.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U postgres -d postgres]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [private]
+  auth:
+    <<: *restart
+    image: supabase/gotrue:v2.199.0
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: ${SITE_URL:?}
+      GOTRUE_SITE_URL: ${SITE_URL:?}
+      GOTRUE_URI_ALLOW_LIST: ${SITE_URL:?}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${AUTH_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
+      GOTRUE_DB_MAX_POOL_SIZE: "10"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?}
+      GOTRUE_JWT_ISSUER: ${SITE_URL:?}/auth/v1
+      GOTRUE_DISABLE_SIGNUP: ${DISABLE_SIGNUP:-false}
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_MAILER_OTP_EXP: "600"
+      GOTRUE_MAILER_OTP_LENGTH: "6"
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: ${AUTH_EMAILS_PER_HOUR:-20}
+      GOTRUE_MAILER_SECURE_EMAIL_CHANGE_ENABLED: "true"
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+      GOTRUE_SMTP_ADMIN_EMAIL: ${SMTP_FROM:?}
+      GOTRUE_SMTP_HOST: ${SMTP_HOST:?}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:?}
+      GOTRUE_SMTP_USER: ${SMTP_USER:-}
+      GOTRUE_SMTP_PASS: ${SMTP_PASSWORD:-}
+      GOTRUE_SMTP_SENDER_NAME: FRAKTUM Literary
+      GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: http://web:8100/otp.html
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: http://web:8100/otp.html
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: http://web:8100/recovery.html
+      GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: http://web:8100/otp.html
+      GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: Код входа в FRAKTUM Literary
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: Подтверждение регистрации во FRAKTUM Literary
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: Восстановление входа во FRAKTUM Literary
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: /auth/v1/verify
+    networks: [private, outbound]
+  rest:
+    <<: *restart
+    image: postgrest/postgrest:v14.18
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${REST_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_MAX_ROWS: "1000"
+      PGRST_JWT_SECRET: ${JWT_SECRET:?}
+      PGRST_DB_POOL: "12"
+      PGRST_ADMIN_SERVER_PORT: "3001"
+      PGRST_ADMIN_SERVER_HOST: 127.0.0.1
+    networks: [private]
+  storage:
+    <<: *restart
+    image: supabase/storage-api:v1.98.7
+    depends_on:
+      db: {condition: service_healthy}
+      rest: {condition: service_started}
+    environment:
+      ANON_KEY: ${ANON_KEY:?}
+      SERVICE_KEY: ${SERVICE_ROLE_KEY:?}
+      AUTH_JWT_SECRET: ${JWT_SECRET:?}
+      DATABASE_URL: postgres://supabase_storage_admin:${STORAGE_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
+      POSTGREST_URL: http://rest:3000
+      STORAGE_PUBLIC_URL: ${SITE_URL:?}
+      REQUEST_ALLOW_X_FORWARDED_PATH: "true"
+      FILE_SIZE_LIMIT: "52428800"
+      UPLOAD_SIGNED_URL_EXPIRATION_TIME: "900"
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: literary
+      GLOBAL_S3_BUCKET: literary
+      REGION: ru-central
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+    volumes:
+      - objects:/var/lib/storage
+    networks: [private]
+  realtime:
+    <<: *restart
+    image: supabase/realtime:v2.177.1
+    hostname: realtime-dev
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      PORT: "4000"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: supabase_admin
+      DB_PASSWORD: ${REALTIME_DB_PASSWORD:?}
+      DB_NAME: ${LIT_DB_NAME:-postgres}
+      DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
+      DB_ENC_KEY: ${REALTIME_DB_ENC_KEY:?}
+      API_JWT_SECRET: ${JWT_SECRET:?}
+      ANON_KEY: ${ANON_KEY:?}
+      SECRET_KEY_BASE: ${REALTIME_SECRET_KEY_BASE:?}
+      METRICS_JWT_SECRET: ${JWT_SECRET:?}
+      RELEASE_COOKIE: ${REALTIME_RELEASE_COOKIE:?}
+      ERL_AFLAGS: -proto_dist inet_tcp
+      GEN_RPC_SOCKET_IP: 127.0.0.1
+      CLUSTER_STRATEGIES: ""
+      APP_NAME: realtime
+      SEED_SELF_HOST: "true"
+      RUN_JANITOR: "true"
+      DISABLE_HEALTHCHECK_LOGGING: "true"
+    networks:
+      private:
+        aliases: [realtime-dev]
+  web:
+    <<: *restart
+    image: ${WEB_IMAGE:?}
+    build:
+      context: ../..
+      dockerfile: infra/self-host/Dockerfile
+      target: web
+      args:
+        COMMIT_SHA: ${COMMIT_SHA:?}
+        BUILD_ID: ${BUILD_ID:?}
+    volumes:
+      - ${DEPLOY_DIR:?}/public:/run/literary/public:ro
+    depends_on:
+      auth: {condition: service_started}
+      rest: {condition: service_started}
+      storage: {condition: service_started}
+    networks: [private, edge]
+  collaboration:
+    <<: *restart
+    profiles: [literary]
+    image: ${SERVICES_IMAGE:?}
+    build:
+      context: ../..
+      dockerfile: infra/self-host/Dockerfile
+      target: services
+    command: [node, server/collaboration/main.mjs]
+    init: true
+    environment:
+      LIT_COLLAB_DATABASE_URL: postgres://literary_collab:${COLLAB_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
+      LIT_COLLAB_HOST: 0.0.0.0
+      LIT_COLLAB_ORIGIN: ${SITE_URL:?}
+      VITE_SUPABASE_URL: ${SITE_URL:?}
+      LIT_SUPABASE_INTERNAL_AUTH: "true"
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${ANON_KEY:?}
+    depends_on:
+      db: {condition: service_healthy}
+      auth: {condition: service_started}
+    networks: [private]
+  communication:
+    <<: *restart
+    profiles: [literary]
+    image: ${SERVICES_IMAGE:?}
+    command: [node, server/communication/main.mjs]
+    init: true
+    environment:
+      VOICE_DATABASE_URL: postgres://literary_voice:${VOICE_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
+      BOT_DATABASE_URL: postgres://literary_bot:${BOT_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
+      COMMUNICATION_BIND: 0.0.0.0
+      COMMUNICATION_SITE_ORIGIN: ${SITE_URL:?}
+      VITE_SUPABASE_URL: ${SITE_URL:?}
+      LIT_SUPABASE_INTERNAL_AUTH: "true"
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${ANON_KEY:?}
+      LIVEKIT_URL: http://livekit:7880
+      LIVEKIT_PUBLIC_URL: ${LIVEKIT_PUBLIC_URL:?}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?}
+      TURN_PUBLIC_URLS: ${TURN_PUBLIC_URLS:-}
+    depends_on:
+      db: {condition: service_healthy}
+      auth: {condition: service_started}
+      livekit: {condition: service_started}
+    networks: [private]
+  worker:
+    <<: *restart
+    profiles: [literary]
+    image: ${SERVICES_IMAGE:?}
+    command: [node, server/infrastructure/worker.mjs]
+    init: true
+    environment:
+      LIT_WORKER_DATABASE_URL: postgres://literary_worker:${WORKER_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [private]
+  files:
+    profiles: [ops]
+    image: postgres:17.9-alpine
+    volumes:
+      - objects:/var/lib/storage
+    network_mode: none
+    command: ["true"]
+  livekit:
+    <<: *restart
+    profiles: [literary]
+    image: livekit/livekit-server:v1.10.1
+    command: [--config, /etc/livekit.yaml]
+    volumes:
+      - ${DEPLOY_DIR:?}/livekit.yaml:/etc/livekit.yaml:ro
+    networks: [private, edge]
+volumes:
+  database:
+  objects:
+networks:
+  private: {internal: true}
+  outbound: {}
+  edge: {}

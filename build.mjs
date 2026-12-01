@@ -14,7 +14,16 @@ fs.rmSync(dist,{recursive:true,force:true});
 fs.mkdirSync(dist,{recursive:true});
 
 // App shell and source modules keep their paths.
-fs.cpSync(path.join(root,'index.html'),path.join(dist,'index.html'));
+const commit = process.env.COMMIT_SHA || process.env.VERCEL_GIT_COMMIT_SHA || '';
+const build = process.env.BUILD_ID || process.env.VERCEL_DEPLOYMENT_ID || '';
+if ((commit && !/^[a-f0-9]{40,64}$/.test(commit)) || (build && !/^[a-zA-Z0-9._-]{1,120}$/.test(build))) {
+  throw new Error('Invalid build identity');
+}
+const buildInfo = {candidate:'0.27.0', acceptance:'candidate', commit:commit||null, id:build||null};
+fs.writeFileSync(path.join(dist,'build-info.json'), JSON.stringify(buildInfo)+'\n');
+const index = fs.readFileSync(path.join(root,'index.html'), 'utf8');
+const identity = commit && build ? `v${buildInfo.candidate} · ${commit.slice(0,12)} · ${build}` : 'development';
+fs.writeFileSync(path.join(dist,'index.html'), index.replace('name="fraktum-build" content="development"', `name="fraktum-build" content="${identity}"`));
 fs.cpSync(path.join(root,'src'),path.join(dist,'src'),{recursive:true});
 for(const [modulePath,bundle] of bundleStudio(root))fs.writeFileSync(path.join(dist,modulePath),bundle);
 fs.writeFileSync(path.join(dist,'runtime-config.js'),serializeRuntimeConfig(runtimeConfig));

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+for tool in docker curl openssl gpg sha256sum node tar; do command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }; done
+docker compose version
+docker version --format '{{.Server.Version}}'
+node --version
+echo 'Filesystem and memory available'
+df -h -- "${LIT_DEPLOY_DIR:-.}"
+free -m
+echo 'Listening network ports'
+ss -lntup | awk 'NR==1 || $5 ~ /:(80|443|3478|5349|7881|7882)$/'

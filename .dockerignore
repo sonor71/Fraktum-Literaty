@@ -1,0 +1,12 @@
+**
+!index.html
+!build.mjs
+!package.json
+!package-lock.json
+!src/**
+!public/**
+!scripts/runtime-config.mjs
+!scripts/studio-bundle.mjs
+!server/**
+!infra/self-host/nginx/**
+!infra/self-host/mail/**

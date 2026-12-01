@@ -1,0 +1,100 @@
+name: Infrastructure
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/infrastructure.yml"
+      - ".dockerignore"
+      - "infra/self-host/**"
+      - "server/**"
+      - "scripts/infrastructure/**"
+      - "scripts/runtime-config.mjs"
+      - "src/**"
+      - "build.mjs"
+      - "index.html"
+      - "package*.json"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment selected for the exact verified commit
+        required: true
+        type: choice
+        options: [staging, production]
+      confirmation:
+        description: Enter deploy followed by the full candidate SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    outputs:
+      registry: ${{ steps.registry.outputs.name }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: registry
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: printf 'name=ghcr.io/%s\n' "${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'workflow_dispatch'
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          test "$CONFIRMATION" = "deploy $GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq '.total_count')" -gt 0
+          printf 'sha=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - name: Validate container builds and staging configuration
+        env:
+          REGISTRY: ${{ steps.registry.outputs.name }}
+        run: |
+          export LIT_DEPLOY_DIR
+          LIT_DEPLOY_DIR=$(mktemp -d)
+          node scripts/infrastructure/configure.mjs --directory "$LIT_DEPLOY_DIR" --mode staging \
+            --site http://127.0.0.1:8843 --rtc ws://127.0.0.1:8788 --commit "$GITHUB_SHA" \
+            --build "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" --registry "$REGISTRY"
+          infra/self-host/stack --profile literary config --quiet
+          infra/self-host/stack --profile literary build web communication
+          docker run --rm "$REGISTRY-web:$GITHUB_SHA" nginx -t
+          docker run --rm --entrypoint node "$REGISTRY-services:$GITHUB_SHA" --check server/infrastructure/worker.mjs
+      - name: Publish explicitly dispatched artifacts
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY: ${{ steps.registry.outputs.name }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$REGISTRY-web:$GITHUB_SHA"
+          docker push "$REGISTRY-services:$GITHUB_SHA"
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: images
+    environment: ${{ inputs.target }}
+    runs-on: [self-hosted, linux, "literary-${{ inputs.target }}"]
+    concurrency:
+      group: literary-release-${{ inputs.target }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.images.outputs.sha }}
+          persist-credentials: false
+      - name: Back up and roll out
+        env:
+          TARGET: ${{ inputs.target }}
+          LIT_RELEASE_CONFIRM: ${{ inputs.confirmation }}
+          LIT_DEPLOY_DIR: ${{ vars.LIT_DEPLOY_DIR }}
+          LIT_COMPOSE_PROJECT: ${{ vars.LIT_COMPOSE_PROJECT }}
+          LIT_PUBLIC_IPV4: ${{ vars.LIT_PUBLIC_IPV4 }}
+          LIT_BACKUP_DEST: ${{ vars.LIT_BACKUP_DEST }}
+          LIT_BACKUP_RECIPIENT: ${{ vars.LIT_BACKUP_RECIPIENT }}
+          LIT_BACKUP_SIGNER: ${{ vars.LIT_BACKUP_SIGNER }}
+          REGISTRY: ${{ needs.images.outputs.registry }}
+        run: infra/self-host/release "$TARGET" "$GITHUB_SHA" "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" "$REGISTRY"

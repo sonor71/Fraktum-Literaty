@@ -1,3 +1,4 @@
+import {fetchIssuedIce} from './webrtc-config.js';
 import {mountAdministration} from './administration/AdminWorkspace.js';
 import {mountAssistance} from './administration/Assistance.js';
 import {administrationApi} from './administration/AdministrationApi.js';
@@ -2301,6 +2302,7 @@ function attachCallMedia(selector,stream){
 async function setupRtc({callId,conversationId,peerId,title,mode,initiator}){
   showCallOverlay({title,mode,status:CALL_STATUS_LABELS[initiator?'calling':'connecting']});
   const session=new CallSession({callId,conversationId,peerId,title,mode,initiator,
+    getIce:async()=>fetchIssuedIce(communicationEndpoint,callId,(await ensureSession())?.access_token),
     signaling:{send:(type,payload)=>sendCloudCallSignal(callId,peerId,type,payload),fetch:afterId=>fetchCloudCallSignals(callId,afterId),getStatus:()=>getCloudCall(callId),setStatus:status=>setCloudCallStatus(callId,status)},
     onState:(callState,detail)=>{
       if(activeRtc!==session&&!(session.ended&&document.querySelector('#realCallOverlay')?.dataset.callId===callId))return;

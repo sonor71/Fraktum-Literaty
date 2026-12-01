@@ -108,7 +108,7 @@ export function shell(content){
     <aside class="sidebar ${state.ui.sidebarOpen?'open':''}">
       <div class="sidebar-head"><b>Меню</b><button class="sidebar-close" data-action="toggle-sidebar" title="Закрыть меню">×</button></div>
       <nav>${nav.map(([id,label])=>`<button data-action="navigate" data-page="${id}" class="${(state.ui.page===id||(id==='evaluate'&&state.ui.page==='evaluation'))?'active':''}">${label}</button>`).join('')}</nav>
-      <div class="side-user"><b>${esc(u.nickname||u.name)}</b><small>${author?'Автор ✓ · может читать и рецензировать':'Читатель'} · уровень ${xpToLevel(u.xp)}</small>${author?'':`<button data-action="switch-role">Стать автором</button>`}</div>
+      <div class="side-user"><b>${esc(u.nickname||u.name)}</b>${deployedBuildIdentity()}<small>${author?'Автор ✓ · может читать и рецензировать':'Читатель'} · уровень ${xpToLevel(u.xp)}</small>${author?'':`<button data-action="switch-role">Стать автором</button>`}</div>
     </aside>
     <button class="sidebar-backdrop ${state.ui.sidebarOpen?'show':''}" data-action="toggle-sidebar" aria-label="Закрыть меню"></button>
     <div class="content-shell"><header class="topbar"><button class="menu-toggle" data-action="toggle-sidebar" aria-label="Открыть меню" title="Меню"><span></span><span></span><span></span></button><div class="search"><input id="globalSearch" placeholder="Поиск книг и авторов"></div><div class="level-mini"><span>XP ${u.xp}</span>${progress(((u.xp%200)/200)*100)}</div><span class="cloud-state ${serverOnline?'online':'local'}" title="${serverOnline?'Supabase отвечает':'Нет соединения с Supabase'}">${serverOnline?'☁ Онлайн':'☁ Офлайн'}</span><button class="notification-bell ${unread?'has-unread':''}" data-action="open-notifications" title="Уведомления">🔔${unread?`<i>${unread>99?'99+':unread}</i>`:''}</button><button class="avatar-btn" data-action="navigate" data-page="profile">${esc((u.nickname||u.name||"?").slice(0,1).toUpperCase())}</button>${u.cloud?`<button class="cloud-logout" data-action="cloud-logout" title="Выйти из облака">↪</button>`:`<button class="cloud-connect" data-action="cloud-login">Подключить аккаунт</button>`}</header>
@@ -163,6 +163,11 @@ function launchChecklist(){
   const pct=Math.round(done/items.length*100);
   if(pct===100)return '';
   return `<section class="card launch-checklist"><div class="row spread"><div><span class="eyebrow">Первый запуск</span><h3>Настройте FRAKTUM под себя</h3></div><b>${pct}%</b></div>${progress(pct)}<div class="checklist-items">${items.map(([label,ok])=>`<span class="${ok?'done':''}">${ok?'✓':'○'} ${esc(label)}</span>`).join('')}</div></section>`;
+}
+
+function deployedBuildIdentity(){
+  const identity=globalThis.document?.querySelector('meta[name="fraktum-build"]')?.content;
+  return identity?.startsWith('v')?`<small title="Кандидат в релиз">${esc(identity)}</small>`:'';
 }
 
 function platformAnnouncements(){

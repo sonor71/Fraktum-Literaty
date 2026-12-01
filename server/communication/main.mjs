@@ -6,6 +6,7 @@ import {botApi,botDatabase} from './BotGateway.js';
 import {VoiceStore} from './VoiceStore.js';
 import {livekitMedia,VoiceService} from './VoiceService.js';
 import {communicationHandler} from './http.js';
+import {createTurnIssuer} from './turn.js';
 
 const env=loadEnvironment(process.cwd());
 for(const key of ['VOICE_DATABASE_URL','VITE_SUPABASE_URL','VITE_SUPABASE_PUBLISHABLE_KEY',
@@ -18,15 +19,23 @@ if(publicMedia.protocol!=='wss:'&&!(publicMedia.protocol==='ws:'&&['localhost','
   throw new Error('The public LiveKit URL requires WSS outside loopback');
 }
 const pool=new pg.Pool({connectionString:env.VOICE_DATABASE_URL,max:8,connectionTimeoutMillis:5000,statement_timeout:5000});
-const authenticate=supabaseAuthenticator({url:env.VITE_SUPABASE_URL,key:env.VITE_SUPABASE_PUBLISHABLE_KEY});
+const authenticate=supabaseAuthenticator({url:env.VITE_SUPABASE_URL,key:env.VITE_SUPABASE_PUBLISHABLE_KEY,privateNetwork:env.LIT_SUPABASE_INTERNAL_AUTH==='true'});
 const media=livekitMedia({url:env.LIVEKIT_URL,publicUrl:publicMedia.href,key:env.LIVEKIT_API_KEY,secret:env.LIVEKIT_API_SECRET});
 const voice=new VoiceService({store:new VoiceStore(pool),media});
 const report=error=>console.error('Voice service:',error.code||error.name);
-const voiceHandler=communicationHandler({voice,authenticate,origin,report});
+const issueTurn=createTurnIssuer({urls:env.TURN_PUBLIC_URLS,secret:env.TURN_SHARED_SECRET,
+  permitted:async (call,actor)=>(await pool.query('select lit_private.infra_turn_allowed($1,$2) ok',[call,actor])).rows[0].ok});
+const voiceHandler=communicationHandler({voice,authenticate,origin,report,issueTurn});
 const botPool=env.BOT_DATABASE_URL?new pg.Pool({connectionString:env.BOT_DATABASE_URL,max:8,
   connectionTimeoutMillis:5000,statement_timeout:5000}):null;
 const bots=botPool?botApi(botDatabase(botPool)):null;
 const server=http.createServer({requestTimeout:12000},(request,response)=>{
+  if(request.method==='GET'&&request.url==='/healthz'){
+    response.setHeader('Cache-Control','no-store');
+    void Promise.all([pool.query('select 1'),botPool?.query('select 1')]).then(
+      ()=>response.writeHead(200).end('ok'),()=>response.writeHead(503).end());
+    return;
+  }
   const operation=request.url?.match(/^[/]v1[/]bots[/]([a-z]+)$/)?.[1];
   if(operation&&bots){void bots.handle(request,response,operation);return;}
   void voiceHandler(request,response);
