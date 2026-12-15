@@ -14,6 +14,46 @@ async function openProfileEditor(page){
 }
 function assertClean({errors,fixture}){assert.deepEqual(errors,[]);assert.deepEqual(fixture.failures,[]);}
 
+for(const [device,options] of [
+  ['desktop',{viewport:{width:1366,height:900}}],
+  ['mobile',{viewport:{width:390,height:844},isMobile:true,hasTouch:true}]
+]){
+  test(`topbar avatar uses the current photo and falls back to the initial on ${device}`,async t=>{
+    const scenario=await harness.scenario(t,options);
+    const {page,fixture}=scenario;
+    const button=page.locator('.avatar-btn');
+    await button.waitFor();
+    const {width,height}=await button.boundingBox();
+    assert.equal(width,height);
+    assert.equal(await button.textContent(),'R');
+    await openProfileEditor(page);
+
+    const image=button.locator('img');
+    let previousPath;
+    for(let attempt=0;attempt<2;attempt++){
+      await page.locator('#profileAvatarUpload').setInputFiles(picture);
+      await page.waitForFunction(()=>document.querySelector('#profileMediaStatus').textContent==='Изображение сохранено');
+      const path=fixture.tables.lit_profiles[0].avatar_path;
+      assert.notEqual(path,previousPath);
+      await page.waitForFunction(path=>{
+        const avatar=document.querySelector('.avatar-btn img');
+        return avatar?.src.endsWith(path)&&avatar.complete&&avatar.naturalWidth>0;
+      },path);
+      assert.equal(await image.evaluate(avatar=>getComputedStyle(avatar).objectFit),'cover');
+      assert.deepEqual(await button.evaluate(element=>{
+        const {borderRadius,overflow}=getComputedStyle(element);
+        return {borderRadius,overflow};
+      }),{borderRadius:'50%',overflow:'hidden'});
+      previousPath=path;
+    }
+    await page.locator('#profileAvatarRemove').click();
+    await page.waitForFunction(()=>document.querySelector('#profileMediaStatus').textContent==='Изображение удалено');
+    assert.equal(await image.count(),0);
+    assert.equal(await button.textContent(),'R');
+    assertClean(scenario);
+  });
+}
+
 test('profile text/preferences and immutable avatar/banner uploads survive replace, reload and removal',async t=>{
   const scenario=await harness.scenario(t);
   const {page,fixture}=scenario;
@@ -43,7 +83,9 @@ test('profile text/preferences and immutable avatar/banner uploads survive repla
   assert.match(await page.locator('.profile-main h1').innerText(),/Edited Author/);
   assert.ok(fixture.requests.some(request=>request.pathname==='/rest/v1/rpc/lit_save_my_profile'));
   await page.reload();
-  await page.waitForSelector('.app-shell');
+  const topbarAvatar=page.locator('.avatar-btn img');
+  await topbarAvatar.waitFor();
+  assert.ok((await topbarAvatar.getAttribute('src')).endsWith(secondAvatar));
   await page.locator('.avatar-btn').click();
   await page.waitForSelector('.profile-avatar-v2 img');
   const avatarSrc=await page.locator('.profile-avatar-v2 img').getAttribute('src');

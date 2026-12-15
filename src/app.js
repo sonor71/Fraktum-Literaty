@@ -2899,7 +2899,13 @@ function profileMediaBusy(busy){
   }
   const saveButton=document.querySelector('#profileForm button[type="submit"]');if(saveButton)saveButton.disabled=busy;
 }
-function applyProfileMedia(kind,result){update(s=>{s.user[`${kind}Path`]=result.path;s.user[`${kind}Url`]=result.url;});}
+function applyProfileMedia(kind,result){
+  update(s=>{s.user[`${kind}Path`]=result.path;s.user[`${kind}Url`]=result.url;});
+  if(kind==='avatar'){
+    const button=app.querySelector('.avatar-btn');
+    if(button)button.innerHTML=pages.profileAvatarContent(state.user);
+  }
+}
 async function handleProfileMedia(event,kind){
   const file=event.target.files?.[0];if(!file)return;const status=document.querySelector('#profileMediaStatus');if(status)status.textContent='Загрузка…';profileMediaBusy(true);
   try{const prepared=await cropProfileImage(file,kind==='banner'?{aspect:3,width:1500,height:500}:{aspect:1,width:512,height:512});const result=await uploadProfileMedia(kind,prepared);applyProfileMedia(kind,result);if(status)status.textContent=result.cleanupWarning||'Изображение сохранено';}

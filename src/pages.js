@@ -107,6 +107,12 @@ export function registration(role,auth={}){
   </form></main>`;
 }
 
+export function profileAvatarContent(user){
+  return user.avatarUrl
+    ? `<img src="${esc(user.avatarUrl)}" alt="">`
+    : esc((user.nickname||user.name||'?').slice(0,1).toUpperCase());
+}
+
 export function shell(content){
   const u=me();
   const author=u.role==='author';
@@ -124,7 +130,7 @@ export function shell(content){
       <div class="side-user"><b>${esc(u.nickname||u.name)}</b>${deployedBuildIdentity()}<small>${author?'Автор ✓ · может читать и рецензировать':'Читатель'} · уровень ${xpToLevel(u.xp)}</small>${author?'':`<button data-action="switch-role">Стать автором</button>`}</div>
     </aside>
     <button class="sidebar-backdrop ${state.ui.sidebarOpen?'show':''}" data-action="toggle-sidebar" aria-label="Закрыть меню"></button>
-    <div class="content-shell"><header class="topbar"><button class="menu-toggle" data-action="toggle-sidebar" aria-label="Открыть меню" title="Меню"><span></span><span></span><span></span></button><div class="search"><input id="globalSearch" placeholder="Поиск книг и авторов"></div><div class="level-mini"><span>XP ${u.xp}</span>${progress(((u.xp%200)/200)*100)}</div><span class="cloud-state ${serverOnline?'online':'local'}" title="${serverOnline?'Supabase отвечает':'Нет соединения с Supabase'}">${serverOnline?'☁ Онлайн':'☁ Офлайн'}</span><button class="notification-bell ${unread?'has-unread':''}" data-action="open-notifications" title="Уведомления">🔔${unread?`<i>${unread>99?'99+':unread}</i>`:''}</button><button class="avatar-btn" data-action="navigate" data-page="profile">${esc((u.nickname||u.name||"?").slice(0,1).toUpperCase())}</button>${u.cloud?`<button class="cloud-logout" data-action="cloud-logout" title="Выйти из облака">↪</button>`:`<button class="cloud-connect" data-action="cloud-login">Подключить аккаунт</button>`}</header>
+    <div class="content-shell"><header class="topbar"><button class="menu-toggle" data-action="toggle-sidebar" aria-label="Открыть меню" title="Меню"><span></span><span></span><span></span></button><div class="search"><input id="globalSearch" placeholder="Поиск книг и авторов"></div><div class="level-mini"><span>XP ${u.xp}</span>${progress(((u.xp%200)/200)*100)}</div><span class="cloud-state ${serverOnline?'online':'local'}" title="${serverOnline?'Supabase отвечает':'Нет соединения с Supabase'}">${serverOnline?'☁ Онлайн':'☁ Офлайн'}</span><button class="notification-bell ${unread?'has-unread':''}" data-action="open-notifications" title="Уведомления">🔔${unread?`<i>${unread>99?'99+':unread}</i>`:''}</button><button class="avatar-btn" data-action="navigate" data-page="profile" aria-label="Открыть профиль">${profileAvatarContent(u)}</button>${u.cloud?`<button class="cloud-logout" data-action="cloud-logout" title="Выйти из облака">↪</button>`:`<button class="cloud-connect" data-action="cloud-login">Подключить аккаунт</button>`}</header>
       <main class="page" tabindex="-1">${content}</main>
     </div>
     <div class="chat-shell ${state.ui.chatPanelOpen?'is-open':''}">
