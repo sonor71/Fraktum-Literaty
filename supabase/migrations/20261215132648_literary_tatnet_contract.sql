@@ -111,6 +111,31 @@ begin
 end
 $$;
 
+-- Historical SELECT on evaluation items joins the parent table with the
+-- caller's ACL. Preserve the owner check without opening that parent table.
+create function lit_private.tatnet_owns_evaluation_session(p_session uuid)
+returns boolean language sql stable security definer set search_path=''
+as $$
+  select exists(select from public.lit_evaluation_sessions s where s.id=p_session and s.user_id=(select auth.uid()))
+$$;
+revoke all on function lit_private.tatnet_owns_evaluation_session(uuid) from public,anon,authenticated;
+grant execute on function lit_private.tatnet_owns_evaluation_session(uuid) to authenticated;
+do $$
+begin
+  if exists (
+    select from pg_policy p where p.polrelid='public.lit_evaluation_session_items'::regclass
+      and p.polname='owner evaluation items' and p.polcmd='r' and p.polroles=array['authenticated'::regrole::oid]
+      and regexp_replace(replace(pg_get_expr(p.polqual,p.polrelid),'public.',''),'[[:space:]]','','g')
+        =regexp_replace($baseline$(EXISTS (SELECT 1 FROM lit_evaluation_sessions s
+          WHERE ((s.id = lit_evaluation_session_items.session_id) AND (s.user_id = auth.uid()))))$baseline$,
+          '[[:space:]]','','g')
+  ) then
+    alter policy "owner evaluation items" on public.lit_evaluation_session_items
+      using (lit_private.tatnet_owns_evaluation_session(session_id));
+  end if;
+end
+$$;
+
 create function lit_private.tatnet_commit_feed_post(p_id uuid,p_body text,p_media jsonb)
 returns public.lit_posts language plpgsql security definer set search_path=''
 as $$

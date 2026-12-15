@@ -12,6 +12,7 @@ const fieldNames=[
   ['wanted_genres','text[] default array[]::text[]'],['unwanted_genres','text[] default array[]::text[]']
 ];
 const firstId='e7100000-0000-4000-8000-000000000001';
+const evaluation='e7100000-0000-4000-8000-000000000002';
 const restURL=process.env.LIT_TATNET_TEST_REST_URL;
 const jwtSecret='literal-test-jwt-secret-for-tatnet-contract-fixture';
 let db,before,rollback;
@@ -50,6 +51,8 @@ test.before(async()=>{
       revoke all on function lit_private.post_active_membership(uuid) from public;
       grant execute on function lit_private.post_active_membership(uuid) to anon,authenticated;
       revoke all on public.lit_community_members from public,anon,authenticated;
+      revoke select on public.lit_evaluation_sessions from public,anon,authenticated;
+      grant select on public.lit_evaluation_session_items to authenticated;
       drop policy legacy_fixture on public.lit_posts;
       create policy lit_posts_read on public.lit_posts for select using(author_id=auth.uid() or visibility='public'
         or (visibility='community' and lit_private.post_active_membership(community_id)));
@@ -65,9 +68,13 @@ test.before(async()=>{
       create policy fhub_only on public.fhub_tatnet_fixture for select using(false);
       insert into public.fhub_tatnet_fixture values(1);
     `);
+    await sql.query('insert into public.lit_evaluation_sessions(id,user_id,target_count) values($1,$2,1)',[evaluation,reader]);
+    await sql.query(`insert into public.lit_evaluation_session_items(session_id,position,work_id)
+      select $1,1,id from public.lit_works limit 1`,[evaluation]);
     return (await sql.query("select policyname,qual from pg_policies where policyname in ('lit_posts_read','fhub_only') order by policyname")).rows;
   });
   await assert.rejects(writePost(author,firstId),error=>error.code==='42501'&&error.message.includes('administration_posts_read'));
+  await assert.rejects(rows(reader,'select position from public.lit_evaluation_session_items where session_id=$1',[evaluation]),denied);
   const capture=await diagnostic('tatnet_rollback_snapshot');
   await db.admin(async sql=>{
     const snapshot=await sql.query(capture.replace(/^begin read only;|^rollback;/gm,''));
@@ -162,6 +169,13 @@ test('historical conversation helper has only the required client grant and cann
     "select has_function_privilege('anon','private.lit_is_conversation_member(uuid,uuid)','execute') as allowed"))).rows[0].allowed,false);
 });
 
+test('reading owned evaluation items does not require opening the sessions table',async()=>{
+  const items=actor=>rows(actor,'select position from public.lit_evaluation_session_items where session_id=$1',[evaluation]);
+  assert.deepEqual(await items(reader),[{position:1}]);
+  assert.deepEqual(await items(outsider),[]);
+  await assert.rejects(rows(reader,'select id from public.lit_evaluation_sessions'),denied);
+});
+
 test('real PostgREST returns committed posts and isolates membership from Data API clients',{skip:!restURL},async()=>{
   const url=new URL(restURL);
   assert.equal(url.hostname,'127.0.0.1','use the isolated PostgREST fixture');
@@ -191,6 +205,7 @@ test('diagnostics execute read-only and the saved rollback preserves existing da
   await db.admin(async sql=>sql.exec(await diagnostic('tatnet_contract')));
   await db.admin(sql=>sql.exec(rollback));
   assert.deepEqual(await rows(reader,'select id from public.lit_posts where id=$1',[firstId]),[{id:firstId}]);
+  await assert.rejects(rows(reader,'select position from public.lit_evaluation_session_items'),denied);
   await assert.rejects(writePost(author,crypto.randomUUID()),error=>error.code==='42501'&&error.message.includes('administration_posts_read'));
   await assert.rejects(rows(reader,'select user_id from public.lit_community_members'),denied);
   const after=await db.admin(async sql=>(await sql.query(

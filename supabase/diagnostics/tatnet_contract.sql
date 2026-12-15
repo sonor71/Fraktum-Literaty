@@ -53,9 +53,11 @@ order by 1,2,3;
 -- Static policy dependencies. A function's internal and dynamic SQL needs
 -- separate inspection in its owner/definer context.
 with policies as (
-  select p.oid,p.polname,p.polroles,c.relname
+  select p.oid,p.polname,p.polroles,c.oid::regclass::text as relname
   from pg_policy p join pg_class c on c.oid=p.polrelid
-  where c.relnamespace='public'::regnamespace and left(c.relname,4)='lit_'
+  where (c.relnamespace='public'::regnamespace and left(c.relname,4)='lit_') or c.relnamespace=to_regnamespace('lit_private')
+    or (c.oid=to_regclass('storage.objects') and concat_ws(' ',p.polname,pg_get_expr(p.polqual,p.polrelid),
+      pg_get_expr(p.polwithcheck,p.polrelid)) ~ '(^literary|lit-(avatars|profile-banners|work-assets|post-media|message-media|community-media)|lit_private\.)')
 ), roles as (
   select oid,rolname from pg_roles where rolname in ('anon','authenticated')
 )

@@ -6,6 +6,9 @@ with saved as (
   select pg_get_expr(polqual,polrelid) as post_policy,
     pg_get_functiondef('lit_private.admin_post_access(uuid)'::regprocedure) as post_helper
   from pg_policy where polrelid='public.lit_posts'::regclass and polname='administration_posts_read'
+), evaluation as (
+  select pg_get_expr(polqual,polrelid) as owner_policy
+  from pg_policy where polrelid='public.lit_evaluation_session_items'::regclass and polname='owner evaluation items'
 ), new_profile_grants as (
   select string_agg(quote_ident(a.attname),',' order by a.attnum) as names
   from pg_attribute a
@@ -27,6 +30,7 @@ select concat_ws(E'\n',
  'set local lock_timeout = ''5s'';',
  format('alter policy administration_posts_read on public.lit_posts using (%s);',saved.post_policy),
  saved.post_helper||';',
+ case when evaluation.owner_policy is not null then format('alter policy "owner evaluation items" on public.lit_evaluation_session_items using (%s);',evaluation.owner_policy) end,
  'drop policy if exists tatnet_comment_insert_scope on public.lit_comments;',
  'drop policy if exists tatnet_comment_update_scope on public.lit_comments;',
  'drop policy if exists tatnet_comment_delete_scope on public.lit_comments;',
@@ -39,8 +43,9 @@ select concat_ws(E'\n',
  'drop function if exists public.lit_commit_feed_post(uuid,text,jsonb);',
  'drop function if exists lit_private.tatnet_commit_feed_post(uuid,text,jsonb);',
  'drop function if exists lit_private.tatnet_comment_visible(uuid);',
+ 'drop function if exists lit_private.tatnet_owns_evaluation_session(uuid);',
  'drop function if exists lit_private.tatnet_post_row_visible(uuid,uuid,text,uuid,text,uuid,uuid);',
  'notify pgrst,''reload schema'';',
  'commit;') as rollback_sql
-from saved,new_profile_grants,helper_grant,reactions;
+from saved cross join new_profile_grants cross join helper_grant cross join reactions left join evaluation on true;
 rollback;
