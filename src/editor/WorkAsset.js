@@ -4,9 +4,13 @@ const storagePrefix='/storage/v1/object/';
 export function workAssetPath(value){
   const url=String(value||'');
   if(url.startsWith(referencePrefix))return url.slice(referencePrefix.length);
-  const match=url.match(/^https?:\/\/[^/]+\/storage\/v1\/object\/(?:public|sign|authenticated)\/lit-work-assets\/([^?#]+)(?:[?#].*)?$/i);
-  if(!match)return '';
-  try{return decodeURIComponent(match[1]);}catch{return '';}
+  let path;
+  try {
+    const parsed=new URL(url);
+    if(!['https:','http:'].includes(parsed.protocol))return '';
+    path=parsed.pathname.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/lit-work-assets\/(.+)$/)?.[1];
+    return path?decodeURIComponent(path):'';
+  }catch{return '';}
 }
 
 export function workAssetRef(path){return path?referencePrefix+path:'';}
@@ -21,11 +25,21 @@ function attr(value){
 }
 
 export function storageSignedUrl(root,value,bucket='lit-work-assets'){
-  const path=String(value||'');
-  if(!path.startsWith('/object/sign/'+bucket+'/')&&!path.startsWith(storagePrefix+'sign/'+bucket+'/')){
+  const base=new URL(root);
+  const scope=base.pathname.replace(/\/$/,'');
+  const relative='/object/sign/'+bucket+'/';
+  const full=storagePrefix+'sign/'+bucket+'/';
+  const raw=String(value||'');
+  let signed;
+  if(raw.startsWith(relative))signed=new URL(scope+'/storage/v1'+raw,base.origin);
+  else if(raw.startsWith(full))signed=new URL(scope+raw,base.origin);
+  else if(raw.startsWith(scope+full))signed=new URL(raw,base.origin);
+  else if(/^https?:\/\//i.test(raw))signed=new URL(raw);
+  if(!signed||signed.origin!==base.origin||signed.username||signed.password||signed.hash||
+    !signed.pathname.startsWith(scope+full)||signed.pathname.length===(scope+full).length){
     throw new Error('Хранилище не вернуло ссылку на изображение');
   }
-  return root+(path.startsWith(storagePrefix)?path:'/storage/v1'+path);
+  return signed.href;
 }
 
 // One cache per signed-in account. URLs never enter the document or recovery data.

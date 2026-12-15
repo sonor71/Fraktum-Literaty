@@ -1,0 +1,14 @@
+# The existing VPS reverse proxy terminates TLS and forwards to this listener.
+# No Supabase, DB or Storage service is created by this project.
+services:
+  web:
+    image: ${LIT_WEB_IMAGE:?approved Literary web image}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LIT_WEB_PORT:-8890}:80"
+    volumes:
+      - ${LIT_TATNET_CONFIG:?}:/run/literary/public:ro
+      - ${LIT_TATNET_CONFIG:?}/site.conf:/etc/nginx/conf.d/site.conf:ro
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

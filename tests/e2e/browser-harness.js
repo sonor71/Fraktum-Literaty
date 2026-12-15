@@ -36,6 +36,7 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
     try{body=request.postDataJSON();}catch{body=null;}
     requests.push({pathname:url.pathname,search:url.search,method,body});
     if(url.pathname==='/auth/v1/otp')return reply({});
+    if(url.pathname==='/auth/v1/health')return reply({name:'GoTrue'});
     if(url.pathname==='/auth/v1/verify'||url.pathname==='/auth/v1/token')return reply(fixture.session);
     if(url.pathname==='/auth/v1/logout')return reply({});
     if(url.pathname.startsWith('/storage/v1/object/')){
@@ -60,6 +61,16 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
     }
     if(url.pathname.startsWith('/rest/v1/rpc/')){
       const rpc=url.pathname.split('/').at(-1);
+      if(rpc==='lit_commit_feed_post'){
+        const {p_id:id,p_body:text,p_media:media}=body;
+        if(media.some(item=>!objects.has('lit-post-media/'+item.storage_path)))return reply({message:'Attachment missing'},400);
+        const previous=tables.lit_posts.find(post=>post.id===id);
+        if(previous)return reply(previous);
+        const post={id,body:text,author_id:fixture.session.user.id,post_type:media.length?'media':'text',visibility:'public',created_at:new Date().toISOString()};
+        tables.lit_posts.push(post);
+        tables.lit_post_media.push(...media.map((item,sort_order)=>({...item,post_id:id,sort_order})));
+        return reply(post);
+      }
       if(rpc==='lit_create_studio_checkpoint'){
         const draft=tables.lit_studio_drafts.find(row=>row.id===body.p_draft&&row.author_id===fixture.session.user.id);
         if(!draft)return reply({message:'Draft unavailable'},403);

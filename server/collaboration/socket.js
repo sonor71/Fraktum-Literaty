@@ -217,11 +217,11 @@ export function attachCollaborationSocket(server,{store,authenticate,origin,maxP
     }
     sockets.handleUpgrade(request,socket,head,ws=>{
       const peer={ws,ip,project:match[1].toLowerCase(),id:randomUUID(),cursorAt:0,queue:Promise.resolve(),waiting:0,
-        count:0,second:0,closed:false,alive:true};
+        count:0,second:0,closed:false,missedPongs:0};
       peers.add(peer);ipCounts.set(ip,(ipCounts.get(ip)||0)+1);
       peer.helloTimer=setTimeout(()=>ws.close(4401,'Session required'),6000);
       ws.on('error',()=>{});
-      ws.on('pong',()=>peer.alive=true);
+      ws.on('pong',()=>peer.missedPongs=0);
       ws.on('close',()=>{
         peer.closed=true;clearTimeout(peer.helloTimer);peers.delete(peer);
         const left=ipCounts.get(ip)-1;
@@ -260,9 +260,12 @@ export function attachCollaborationSocket(server,{store,authenticate,origin,maxP
   });
 
   const timer=setInterval(()=>{
+    const now=Date.now();
     for(const peer of peers){
-      if(!peer.alive){peer.ws.terminate();continue;}
-      peer.alive=false;peer.ws.ping();
+      if(peer.ws.readyState!==WebSocket.OPEN)continue;
+      if(peer.actor&&now>=peer.expiresAt){void refresh(peer);continue;}
+      if(peer.missedPongs>=2){peer.ws.terminate();continue;}
+      peer.missedPongs++;peer.ws.ping();
     }
     for(const project of projects.keys())void checkProject(project);
   },heartbeat);

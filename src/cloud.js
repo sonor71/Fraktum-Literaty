@@ -38,7 +38,8 @@ async function parse(res,service='Supabase API'){
   if(!res.ok){
     const details=[data?.msg,data?.message,data?.error_description,data?.error,typeof data==='string'?data:null].find(value=>typeof value==='string'&&value.trim());
     const error=new Error(`${service} ${res.status}${details?`: ${details.trim()}`:''}`);
-    error.status=res.status;error.code=data?.code;
+    error.status=res.status;error.code=data?.code??data?.error;
+    error.apiStatus=Number(data?.statusCode)||res.status;
     throw error;
   }
   return data;
@@ -99,7 +100,7 @@ export async function verifyOtp({method,identifier,token}){
 export async function checkServerConnection(){
   if(!SUPABASE_URL||!SUPABASE_KEY)return false;
   try{
-    const res=await fetch(`${SUPABASE_URL}/rest/v1/lit_profiles?select=id&limit=1`,{headers:{apikey:SUPABASE_KEY}});
+    const res=await fetch(`${SUPABASE_URL}/auth/v1/health`,{headers:{apikey:SUPABASE_KEY}});
     if(!res.ok)return false;
     await res.text();
     return true;
@@ -118,22 +119,21 @@ export async function getMyProfile(){
   await ensureSession(); if(!session?.user?.id)return null;
   const rows=await rest(`lit_profiles?id=eq.${session.user.id}&select=*`);return rows?.[0]||null;
 }
-export async function createMyProfile({username,nickname='',firstName='',lastName='',role='reader'}={}){
+export async function createMyProfile({username,nickname='',firstName='',lastName='',role='reader',wanted=[],unwanted=[]}={}){
   await ensureSession(); if(!session?.user?.id)throw new Error('Нет облачной сессии');
   const cleanUsername=String(username||'').trim().replace(/^@/,'');
   if(!cleanUsername)throw new Error('Username обязателен');
-  const rows=await rest('lit_profiles',{method:'POST',body:{
+  const rows=await rest('lit_profiles?on_conflict=id',{method:'POST',body:{
     id:session.user.id,
     username:cleanUsername,
     nickname:String(nickname||'').trim(),
     first_name:String(firstName||'').trim(),
     last_name:String(lastName||'').trim(),
     account_role:role==='author'?'author':'reader',
-    author_verified:false,
-    xp:0,
-    reviewer_reputation:0
-  },headers:{Prefer:'return=representation'}});
-  return rows?.[0]||null;
+    wanted_genres:wanted,
+    unwanted_genres:unwanted
+  },headers:{Prefer:'resolution=ignore-duplicates,return=representation'}});
+  return rows?.[0]||await getMyProfile();
 }
 export async function updateMyProfile(patch){
   await ensureSession(); if(!session?.user?.id)throw new Error('Нет облачной сессии');
@@ -253,7 +253,7 @@ export async function signWorkAsset(path,actor){
     method:'POST',headers:authHeaders(),body:JSON.stringify({expiresIn:300})
   });
   const data=await parse(response,'Supabase Storage');
-  return storageSignedUrl(SUPABASE_URL,data?.signedURL);
+  return storageSignedUrl(SUPABASE_URL,data?.signedURL||data?.signedUrl);
 }
 
 export async function uploadWorkAsset(path,file,actor){
@@ -311,18 +311,30 @@ async function hydrateCloudPosts(posts){
   });
 }
 
-export async function createCloudPost({text,files=[]}){
-  await ensureSession();if(!session?.user?.id)throw new Error('Сначала войдите в аккаунт');
-  const inserted=await rest('lit_posts',{method:'POST',body:{author_id:session.user.id,post_type:files.length?'media':'text',body:text,visibility:'public'},headers:{Prefer:'return=representation'}});
-  const post=inserted?.[0];if(!post)throw new Error('Не удалось создать пост');
-  let order=0;
-  for(const file of files){
-    const safe=file.name.replace(/[^a-zA-Z0-9._-]+/g,'-');
-    const path=`${session.user.id}/${post.id}/${Date.now()}-${order}-${safe}`;
-    await uploadMedia('lit-post-media',path,file);
-    await rest('lit_post_media',{method:'POST',body:{post_id:post.id,media_type:file.type.startsWith('video/')?'video':'image',storage_path:path,sort_order:order,alt_text:file.name}});
-    order++;
+const postMediaTypes=new Map([
+  ['image/jpeg','jpg'],['image/png','png'],['image/webp','webp'],['image/gif','gif'],['image/avif','avif'],
+  ['video/mp4','mp4'],['video/webm','webm']
+]);
+export async function createCloudPost({text,files=[],id=crypto.randomUUID()}){
+  await ensureSession();const actor=session?.user?.id;
+  if(!actor)throw new Error('Сначала войдите в аккаунт');
+  if(files.length>10||files.some(file=>!postMediaTypes.has(file.type)||file.size>50*1024*1024)){
+    throw new Error('Можно приложить до 10 изображений или видео размером до 50 МиБ');
   }
+  const media=[];
+  for(const [index,file] of files.entries()){
+    const buffer=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+    const checksum=Array.from(new Uint8Array(buffer),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const path=`${actor}/${id}/${index}-${checksum}.${postMediaTypes.get(file.type)}`;
+    try{await uploadMedia('lit-post-media',path,file,actor);}
+    catch(error){if(error.apiStatus!==409&&!['Duplicate','ResourceAlreadyExists'].includes(error.code))throw error;}
+    media.push({storage_path:path,media_type:file.type.startsWith('video/')?'video':'image',alt_text:file.name.slice(0,255)});
+  }
+  await ensureSession();
+  if(session?.user?.id!==actor)throw new Error('Учётная запись изменилась во время публикации');
+  const result=await rpc('lit_commit_feed_post',{p_id:id,p_body:text,p_media:media});
+  const post=Array.isArray(result)?result[0]:result;
+  if(post?.id!==id)throw new Error('Сервер не подтвердил публикацию');
   return post;
 }
 export async function toggleCloudPostLike(postId){
@@ -340,7 +352,7 @@ export async function fetchPostComments(postId){
     rest(`lit_comment_reactions?comment_id=in.(${inFilter(comments.map(c=>c.id))})&select=comment_id,user_id,reaction`)
   ]);
   const pm=Object.fromEntries((profiles||[]).map(p=>[p.id,p]));
-  return comments.map(c=>{const p=pm[c.author_id]||{};const rs=(reactions||[]).filter(r=>r.comment_id===c.id);const mine=rs.find(r=>r.user_id===session?.user?.id)?.reaction||null;return {id:c.id,ownerId:c.created_by,cloud:true,author:p.nickname||p.username||'Пользователь',text:c.body,createdAt:c.created_at,time:new Date(c.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),myReaction:mine,reactions:{helpful:rs.filter(r=>r.reaction==='helpful').length,disagree:rs.filter(r=>r.reaction==='disagree').length,unhelpful:rs.filter(r=>r.reaction==='unhelpful').length}};});
+  return comments.map(c=>{const p=pm[c.author_id]||{};const rs=(reactions||[]).filter(r=>r.comment_id===c.id);const mine=rs.find(r=>r.user_id===session?.user?.id)?.reaction||null;return {id:c.id,ownerId:c.author_id,cloud:true,author:p.nickname||p.username||'Пользователь',text:c.body,createdAt:c.created_at,time:new Date(c.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),myReaction:mine,reactions:{helpful:rs.filter(r=>r.reaction==='helpful').length,disagree:rs.filter(r=>r.reaction==='disagree').length,unhelpful:rs.filter(r=>r.reaction==='unhelpful').length}};});
 }
 export async function createCloudComment(postId,text){
   await ensureSession();if(!session?.user?.id)throw new Error('Сначала войдите');

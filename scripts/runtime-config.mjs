@@ -63,7 +63,10 @@ export function createRuntimeConfig(environment) {
   }
   let url;
   try { url = new URL(config.VITE_SUPABASE_URL); } catch { throw new Error('Invalid VITE_SUPABASE_URL: expected an absolute http(s) URL'); }
-  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid VITE_SUPABASE_URL: expected an http(s) URL');
+  if (url.username||url.password||url.search||url.hash||
+      (url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))) {
+    throw new Error('VITE_SUPABASE_URL requires HTTPS outside loopback and no credentials, query or fragment');
+  }
   config.VITE_SUPABASE_URL = url.href.replace(/\/$/, '');
   if (isServiceRoleKey(config.VITE_SUPABASE_PUBLISHABLE_KEY)) {
     throw new Error('VITE_SUPABASE_PUBLISHABLE_KEY must not contain a service-role or secret key');
