@@ -7,7 +7,7 @@ select current_setting('server_version') as postgres_version,
 with expected(name,kind) as (values
   ('lit_profiles','relation'),('lit_posts','relation'),('lit_post_media','relation'),('lit_comments','relation'),
   ('lit_post_reactions','relation'),('lit_comment_reactions','relation'),('lit_works','relation'),
-  ('lit_work_versions','relation'),('lit_work_assets','relation'),('lit_studio_drafts','relation'),
+  ('lit_work_versions','relation'),('lit_studio_drafts','relation'),
   ('lit_studio_checkpoints','relation'),('lit_community_members','server-only relation'),
   ('lit_conversations','relation'),('lit_conversation_members','relation'),('lit_messages','relation'),
   ('lit_notifications','relation'),('lit_calls','relation'),('lit_call_signals','relation'),
@@ -110,8 +110,10 @@ order by 1,2;
 select id,public,file_size_limit,allowed_mime_types from storage.buckets where id in
  ('lit-avatars','lit-profile-banners','lit-work-assets','lit-post-media','lit-message-media','lit-community-media')
 order by id;
-select rolname,rolcanlogin,rolbypassrls from pg_roles
-where rolname in ('anon','authenticated','lit_bot_api','lit_collab_sync','lit_voice_api','lit_infrastructure_worker')
-order by rolname;
+select purpose,role_name, r.oid is not null as present,r.rolcanlogin,r.rolbypassrls
+from (values ('Data API','anon'),('Data API','authenticated'),('Optional bot gateway','lit_bot_api'),
+  ('Optional collaboration server','lit_collab_sync'),('Optional voice server','lit_voice_api'),
+  ('Independent-stack scheduler login','literary_worker')) expected(purpose,role_name)
+left join pg_roles r on r.rolname=expected.role_name order by role_name;
 
 rollback;

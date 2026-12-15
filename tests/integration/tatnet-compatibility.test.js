@@ -32,9 +32,19 @@ test.before(async()=>{
         $$select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),auth.jwt()->>'sub')::uuid$$;
     `);
     for(const [name,type] of fieldNames)await sql.exec('alter table public.lit_profiles add column '+name+' '+type);
+    await sql.exec("alter table storage.objects add column owner_id text; create function storage.foldername(text) returns text[] language sql immutable as $$select string_to_array($1,'/')$$");
+    await sql.exec(await migration('202610040001_identity_discovery'));
+    await sql.exec("insert into storage.buckets(id,name,public) values('lit-message-media','lit-message-media',false) on conflict do nothing");
     await sql.exec(`
       alter table public.lit_profiles add unique(username), add foreign key(id) references auth.users(id);
-      revoke insert on public.lit_profiles from authenticated;
+      revoke insert,update on public.lit_profiles from authenticated;
+      grant select,insert,update,delete on public.lit_profile_favorite_books,public.lit_profile_social_links,
+        public.lit_profile_genre_preferences,public.lit_profile_topic_preferences to authenticated;
+      drop policy lit_community_server_only on public.lit_communities;
+      create policy lit_communities_public_read on public.lit_communities for select to authenticated using
+        (exists(select from public.lit_community_members m where m.community_id=id and m.user_id=auth.uid()));
+      create policy lit_members_manage on public.lit_community_members for all to authenticated using
+        (exists(select from public.lit_communities c where c.id=community_id));
       alter table public.lit_posts add column post_type text not null default 'text', alter column id set default gen_random_uuid();
       alter table public.lit_post_media add column media_type text not null default 'image', add column sort_order integer not null default 0,
         alter column id set default gen_random_uuid();
@@ -81,7 +91,12 @@ test.before(async()=>{
     rollback=snapshot.rows[0].rollback_sql;
     assert.match(rollback,/using \(lit_private\.admin_post_access\(id\)\)/);
   });
-  await db.admin(async sql=>sql.exec(await migration(attached)));
+  await db.admin(async sql=>{
+    const gate=await diagnostic('tatnet_release_gate');
+    await sql.exec(gate.replace(":'installed'","'false'"));
+    await sql.exec(await migration(attached));
+    await sql.exec(gate.replace(":'installed'","'true'"));
+  });
 });
 test.after(async()=>{await db?.close();});
 
@@ -176,6 +191,21 @@ test('reading owned evaluation items does not require opening the sessions table
   await assert.rejects(rows(reader,'select id from public.lit_evaluation_sessions'),denied);
 });
 
+test('TatNet restores atomic profile updates and removes dormant community policies without opening their tables',async()=>{
+  const save=(actor,profile,details)=>rows(actor,'select (public.lit_save_my_profile($1::jsonb,$2::jsonb)).nickname',
+    [JSON.stringify(profile),JSON.stringify(details)]);
+  assert.deepEqual(await save(reader,{nickname:'Новый ник'},{favoriteBooks:[{title:'Проверка'}]}),[{nickname:'Новый ник'}]);
+  await assert.rejects(save(reader,{nickname:'Откат'},{preferences:{wantedGenres:[123456]}}),{code:'23503'});
+  assert.deepEqual(await rows(reader,'select nickname from public.lit_profiles where id=$1',[reader]),[{nickname:'Новый ник'}]);
+  assert.deepEqual(await rows(reader,'select title from public.lit_profile_favorite_books where user_id=$1',[reader]),[{title:'Проверка'}]);
+  await assert.rejects(save(reader,{is_admin:true},{}),denied);
+  await assert.rejects(save(null,{nickname:'Аноним'},{}),denied);
+  assert.deepEqual(await rows(reader,'update public.lit_profiles set nickname=$1 where id=$2 returning id',['Чужой профиль',author]),[]);
+  await assert.rejects(rows(reader,'select id from public.lit_communities'),denied);
+  const oldPolicies=()=>db.admin(sql=>sql.query("select policyname from pg_policies where policyname in ('lit_communities_public_read','lit_members_manage')"));
+  assert.deepEqual((await oldPolicies()).rows,[]);
+});
+
 test('real PostgREST returns committed posts and isolates membership from Data API clients',{skip:!restURL},async()=>{
   const url=new URL(restURL);
   assert.equal(url.hostname,'127.0.0.1','use the isolated PostgREST fixture');
@@ -196,18 +226,44 @@ test('real PostgREST returns committed posts and isolates membership from Data A
   assert.equal(rpc.status,200);
   const result=await rpc.json();
   assert.equal((Array.isArray(result)?result[0]:result).id,sealed);
+  const profile=await fetch(new URL('/rpc/lit_save_my_profile',url),{
+    method:'POST',headers,body:JSON.stringify({p_profile:{nickname:'Профиль через PostgREST'},p_details:{}})
+  });
+  assert.equal(profile.status,200);
+  assert.match(JSON.stringify(await profile.json()),/Профиль через PostgREST/);
   const attempts=await fetch(new URL('/lit_community_members?select=user_id',url),{headers});
   assert.equal(attempts.status,403);
   assert.equal((await attempts.json()).code,'42501');
 });
 
+test('opt-in service ACLs are idempotent and do not reach browser accounts',async()=>{
+  const script=await readFile(new URL('../../supabase/operations/tatnet_service_acl.sql',import.meta.url),'utf8');
+  await db.admin(async sql=>{
+    await sql.exec('drop owned by lit_bot_api,lit_voice_api,lit_collab_sync; drop role lit_bot_api,lit_voice_api,lit_collab_sync');
+    for(const service of ['bot','voice','collab']){
+      const operation=script.replace(":'service'","'"+service+"'");
+      await sql.exec(operation);
+      await sql.exec(operation);
+    }
+    const result=await sql.query(`select
+      has_function_privilege('lit_bot_api','lit_private.bot_request(text,text,jsonb)','execute') bot,
+      has_function_privilege('lit_voice_api','lit_private.voice_roster()','execute') voice,
+      has_table_privilege('lit_collab_sync','lit_private.collab_ops','select') collab,
+      has_table_privilege('authenticated','lit_private.collab_ops','select') browser`);
+    assert.deepEqual(result.rows,[{bot:true,voice:true,collab:true,browser:false}]);
+  });
+});
+
 test('diagnostics execute read-only and the saved rollback preserves existing data and policy customizations',async()=>{
   await db.admin(async sql=>sql.exec(await diagnostic('tatnet_contract')));
   await db.admin(sql=>sql.exec(rollback));
+  const restored=await db.admin(sql=>sql.query("select policyname from pg_policies where policyname in ('lit_communities_public_read','lit_members_manage') order by policyname"));
+  assert.deepEqual(restored.rows,[{policyname:'lit_communities_public_read'},{policyname:'lit_members_manage'}]);
+  assert.equal((await db.admin(sql=>sql.query("select to_regprocedure('public.lit_save_my_profile(jsonb,jsonb)') as restored"))).rows[0].restored,null);
   assert.deepEqual(await rows(reader,'select id from public.lit_posts where id=$1',[firstId]),[{id:firstId}]);
   await assert.rejects(rows(reader,'select position from public.lit_evaluation_session_items'),denied);
   await assert.rejects(writePost(author,crypto.randomUUID()),error=>error.code==='42501'&&error.message.includes('administration_posts_read'));
-  await assert.rejects(rows(reader,'select user_id from public.lit_community_members'),denied);
+  await assert.rejects(rows(reader,'select user_id from public.lit_community_members'),{code:'42P17'});
   const after=await db.admin(async sql=>(await sql.query(
     "select policyname,qual from pg_policies where policyname in ('lit_posts_read','fhub_only') order by policyname")).rows);
   assert.deepEqual(after,before);

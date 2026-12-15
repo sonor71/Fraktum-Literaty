@@ -214,5 +214,93 @@ as $$select lit_private.tatnet_commit_feed_post(p_id,p_body,p_media)$$;
 revoke all on function lit_private.tatnet_commit_feed_post(uuid,text,jsonb),public.lit_commit_feed_post(uuid,text,jsonb) from public,anon,authenticated;
 grant execute on function lit_private.tatnet_commit_feed_post(uuid,text,jsonb),public.lit_commit_feed_post(uuid,text,jsonb) to authenticated;
 
+-- Remove imported policies from closed relations. Keep or install a deny-all
+-- client boundary. Community RPCs use their authorized server paths.
+do $$
+declare item record;
+begin
+  for item in select * from (values
+    ('lit_communities','lit_communities_public_read','lit_community_server_only'),
+    ('lit_community_members','lit_members_manage','lit_community_members_server_only')
+  ) v(relation,legacy,boundary) loop
+    if not exists(select from pg_policies where schemaname='public' and tablename=item.relation and policyname=item.legacy)
+      then continue; end if;
+    if not exists(select from pg_policies p join pg_class c on c.relname=p.tablename and c.relnamespace='public'::regnamespace
+      where p.schemaname='public' and p.tablename=item.relation and p.policyname=item.boundary and c.relrowsecurity
+        and p.permissive='RESTRICTIVE' and p.cmd='ALL' and p.roles @> array['anon','authenticated']::name[]
+        and p.qual='false' and p.with_check='false')
+    then
+      if not exists(select from pg_class where oid=to_regclass('public.'||item.relation) and relrowsecurity)
+        or exists(select from unnest(array['anon','authenticated']) r(role_name)
+          where has_any_column_privilege(r.role_name,'public.'||item.relation,'select,insert,update')
+          or has_table_privilege(r.role_name,'public.'||item.relation,'delete'))
+        then raise exception 'Missing deny-all boundary for %',item.relation; end if;
+      execute format('create policy tatnet_community_direct_scope on public.%I as restrictive for all to anon,authenticated using(false) with check(false)',item.relation);
+    end if;
+    execute format('drop policy %I on public.%I',item.legacy,item.relation);
+  end loop;
+end
+$$;
+
+-- Restore only the missing RPC. Replaying its source migration would change
+-- the live Storage bucket configuration and reintroduce broad table grants.
+do $restore$
+begin
+  if to_regprocedure('public.lit_save_my_profile(jsonb,jsonb)') is not null then return; end if;
+  if to_regprocedure('public.lit_replace_my_profile_details(jsonb,jsonb,bigint[],bigint[],bigint[],bigint[])') is null then
+    raise exception 'Missing Literary profile details RPC';
+  end if;
+  if not (select relrowsecurity from pg_class where oid='public.lit_profiles'::regclass) then
+    raise exception 'Profile RLS is required';
+  end if;
+  grant update (nickname,username,first_name,last_name,bio,current_status,interests,favorite_topics)
+    on public.lit_profiles to authenticated;
+  create policy tatnet_profile_update_scope on public.lit_profiles as restrictive for update to authenticated
+    using (id=(select auth.uid())) with check(id=(select auth.uid()));
+  create policy tatnet_profile_owner_update on public.lit_profiles for update to authenticated
+    using (id=(select auth.uid())) with check(id=(select auth.uid()));
+  execute $definition$
+create function public.lit_save_my_profile(p_profile jsonb,p_details jsonb default '{}')
+returns public.lit_profiles language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare me uuid:=auth.uid(); updated public.lit_profiles;
+begin
+  if me is null or coalesce(auth.jwt()->>'is_anonymous','false')<>'false' then raise exception 'authentication required' using errcode='42501'; end if;
+  if jsonb_typeof(p_profile) is distinct from 'object' or jsonb_typeof(p_details) is distinct from 'object' then
+    raise exception 'profile and details must be objects';
+  end if;
+  if exists(select 1 from jsonb_object_keys(p_profile) key where key not in
+    ('nickname','username','first_name','last_name','bio','current_status','interests','favorite_topics')) then
+    raise exception 'unsupported profile field' using errcode='42501';
+  end if;
+  if (p_profile ? 'nickname' and coalesce(btrim(p_profile->>'nickname'),'')='')
+     or (p_profile ? 'username' and coalesce(btrim(p_profile->>'username'),'')='') then
+    raise exception 'nickname and username are required';
+  end if;
+  update public.lit_profiles set
+    nickname=case when p_profile ? 'nickname' then btrim(p_profile->>'nickname') else nickname end,
+    username=case when p_profile ? 'username' then btrim(p_profile->>'username') else username end,
+    first_name=case when p_profile ? 'first_name' then coalesce(p_profile->>'first_name','') else first_name end,
+    last_name=case when p_profile ? 'last_name' then coalesce(p_profile->>'last_name','') else last_name end,
+    bio=case when p_profile ? 'bio' then coalesce(p_profile->>'bio','') else bio end,
+    current_status=case when p_profile ? 'current_status' then coalesce(p_profile->>'current_status','') else current_status end,
+    interests=case when p_profile ? 'interests' then array(select jsonb_array_elements_text(p_profile->'interests')) else interests end,
+    favorite_topics=case when p_profile ? 'favorite_topics' then array(select jsonb_array_elements_text(p_profile->'favorite_topics')) else favorite_topics end
+  where id=me returning * into updated;
+  if updated.id is null then raise exception 'profile not found or update denied' using errcode='42501'; end if;
+  perform public.lit_replace_my_profile_details(
+    coalesce(p_details->'favoriteBooks','[]'::jsonb),coalesce(p_details->'socialLinks','[]'::jsonb),
+    array(select value::bigint from jsonb_array_elements_text(p_details#>'{preferences,wantedGenres}')),
+    array(select value::bigint from jsonb_array_elements_text(p_details#>'{preferences,unwantedGenres}')),
+    array(select value::bigint from jsonb_array_elements_text(p_details#>'{preferences,wantedTopics}')),
+    array(select value::bigint from jsonb_array_elements_text(p_details#>'{preferences,unwantedTopics}'))
+  );
+  return updated;
+end $$;
+  $definition$;
+  revoke all on function public.lit_save_my_profile(jsonb,jsonb) from public,anon,authenticated;
+  grant execute on function public.lit_save_my_profile(jsonb,jsonb) to authenticated;
+end
+$restore$;
+
 notify pgrst,'reload schema';
 commit;
