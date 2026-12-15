@@ -45,8 +45,20 @@ export function onboarding(){
   </section></main>`;
 }
 
+function resumeLiteraryOnboarding(pending){
+  const registration=pending.registration;
+  return `<main class="onboarding"><form class="onboard-card" id="otpVerifyForm">
+    <button type="button" class="text-btn" data-action="cancel-otp">← Назад</button>
+    <h2>Завершить вход в Literary</h2><p class="muted">Код уже подтверждён.</p>
+    ${registration?`<label>Никнейм<input name="nickname" value="${esc(registration.nickname)}" required></label>
+    <label>Username<input name="username" value="${esc(registration.username)}" required></label>`:''}
+    <button class="primary wide" type="submit">${registration?'Сохранить литературный профиль':'Повторить вход'}</button>
+  </form></main>`;
+}
+
 export function loginPage(auth={}){
   const method=auth.method==='phone'?'phone':'email';
+  if(auth.pending?.verifiedActor)return resumeLiteraryOnboarding(auth.pending);
   if(auth.pending){
     return `<main class="onboarding"><form class="onboard-card" id="otpVerifyForm" data-mode="login">
       <button type="button" class="text-btn" data-action="cancel-otp">← Назад</button>
@@ -70,6 +82,7 @@ export function loginPage(auth={}){
 export function registration(role,auth={}){
   const author=role==='author';
   const method=auth.method==='phone'?'phone':'email';
+  if(auth.pending?.verifiedActor)return resumeLiteraryOnboarding(auth.pending);
   if(auth.pending){
     return `<main class="onboarding"><form class="onboard-card" id="otpVerifyForm" data-mode="register">
       <button type="button" class="text-btn" data-action="cancel-otp">← Назад</button>

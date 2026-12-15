@@ -1913,14 +1913,6 @@ function mergeProfileDetails(user,details,catalogs){
   Object.assign(user,{favoriteBooks:details.favoriteBooks,socialLinks:details.socialLinks,followers:details.followers,following:details.following,achievements:details.achievements||[],wantedGenreIds:ids(details.genrePreferences,'wanted'),unwantedGenreIds:ids(details.genrePreferences,'unwanted'),wantedTopicIds:ids(details.topicPreferences,'wanted'),unwantedTopicIds:ids(details.topicPreferences,'unwanted')});
   user.wantedGenreNames=user.wantedGenreIds.map(id=>genreName.get(id)).filter(Boolean);
 }
-async function waitForProfile(){
-  for(let i=0;i<4;i++){
-    const profile=await getMyProfile();
-    if(profile)return profile;
-    await new Promise(r=>setTimeout(r,250*(i+1)));
-  }
-  return null;
-}
 async function handleRegistrationOtpRequest(e){
   e.preventDefault();
   const fd=new FormData(e.currentTarget); const role=e.currentTarget.dataset.role;
@@ -1931,10 +1923,9 @@ async function handleRegistrationOtpRequest(e){
   const username=String(fd.get('username')||'').trim().replace(/^@/,'');
   const identifier=cleanIdentifier(authMethod,fd.get('identifier'));
   if(authMethod==='phone'&&!/^\+\d{7,15}$/.test(identifier)){showFeedback('Телефон укажите в международном формате, например +79991234567.');return;}
-  const metadata={username,nickname,first_name:firstName,last_name:lastName,account_role:role};
   try{
-    await requestOtp({method:authMethod,identifier,createUser:true,metadata});
-    otpPending={mode:'register',method:authMethod,identifier,role,registration:{nickname,firstName,lastName,username,preferences:genres,avoid,email:authMethod==='email'?identifier:'',phone:authMethod==='phone'?identifier:''},metadata};
+    await requestOtp({method:authMethod,identifier,createUser:true});
+    otpPending={mode:'register',method:authMethod,identifier,role,registration:{nickname,firstName,lastName,username,preferences:genres,avoid,email:authMethod==='email'?identifier:'',phone:authMethod==='phone'?identifier:''}};
     render();
   }catch(err){showFeedback(`Не удалось отправить код: ${err.message}`);}
 }
@@ -1949,44 +1940,46 @@ async function handleLoginOtpRequest(e){
 async function resendOtp(){
   if(!otpPending)return;
   try{
-    await requestOtp({method:otpPending.method,identifier:otpPending.identifier,createUser:otpPending.mode==='register',metadata:otpPending.metadata||{}});
+    await requestOtp({method:otpPending.method,identifier:otpPending.identifier,createUser:otpPending.mode==='register'});
     showFeedback('Код отправлен повторно');
   }catch(err){showFeedback(`Не удалось повторно отправить код: ${err.message}`);}
 }
 async function handleOtpVerify(e){
   e.preventDefault(); if(!otpPending)return;
-  const token=String(new FormData(e.currentTarget).get('token')||'').trim();
-  if(!token){showFeedback('Введите код из сообщения.');return;}
+  const pending=otpPending, form=new FormData(e.currentTarget);
+  const retry=Boolean(pending.verifiedActor&&getSession()?.user?.id===pending.verifiedActor);
+  const token=String(form.get('token')||'').trim();
+  if(!retry&&!token){showFeedback('Введите код из сообщения.');return;}
+  let verified=retry;
   try{
-    const auth=await verifyOtp({method:otpPending.method,identifier:otpPending.identifier,token});
+    const auth=retry?await ensureSession():await verifyOtp({method:pending.method,identifier:pending.identifier,token});
     if(!auth?.access_token||!auth?.user)throw new Error('Supabase не вернул активную сессию');
-    const fallback=otpPending.registration||{};
-    let profile=await waitForProfile();
-    // Создаём литературный профиль после подтверждения OTP, если его ещё нет.
-    if(!profile && otpPending.mode==='register'){
-      profile=await createMyProfile({
-        username:fallback.username,
-        nickname:fallback.nickname,
-        firstName:fallback.firstName,
-        lastName:fallback.lastName,
-        role:'reader'
-      });
+    pending.verifiedActor=auth.user.id;
+    verified=true;
+    const fallback=pending.registration||{};
+    if(retry&&pending.mode==='register'){
+      fallback.username=String(form.get('username')||fallback.username).trim().replace(/^@/,'');
+      fallback.nickname=String(form.get('nickname')||fallback.nickname).trim();
     }
-    if(!profile)throw new Error('Для этого аккаунта ещё нет профиля FRAKTUM. Нажмите «Регистрация», чтобы создать его.');
-    if(otpPending.mode==='register'){
-      const updated=await updateMyProfile({wanted_genres:fallback.preferences||[],unwanted_genres:fallback.avoid||[]}).catch(()=>null);
-      if(updated) profile=updated;
-      else Object.assign(profile,{wanted_genres:fallback.preferences||profile.wanted_genres,unwanted_genres:fallback.avoid||profile.unwanted_genres});
-      if(otpPending.role==='author'){
+    let profile=await getMyProfile();
+    if(!profile&&pending.mode==='register'){
+      profile=await createMyProfile({username:fallback.username,nickname:fallback.nickname,
+        firstName:fallback.firstName,lastName:fallback.lastName,wanted:fallback.preferences,unwanted:fallback.avoid});
+      if(profile&&pending.role==='author'){
         await requestAuthorVerification('Заявка создана при регистрации автора в Closed Beta.').catch(err=>reportSyncIssue('Заявка автора',err));
       }
     }
+    if(!profile)throw new Error('Для этого аккаунта ещё нет профиля FRAKTUM. Вернитесь к регистрации, если хотите создать литературный профиль.');
     const user=cloudUserFrom(profile,auth.user,fallback);
     await refreshIdentityData(user);
     await refreshAdministrationAccess(user);
     update(s=>{s.user=user;s.ui.page='home';s.cloud={...(s.cloud||{}),connected:true,serverOnline:true,lastSync:new Date().toISOString(),error:null};});
     signupRole=null;loginMode=false;otpPending=null;forceAuthScreen=false;await refreshCloudLiterature();await refreshCloudFeed();await refreshCloudChats(false);await refreshNotifications(false);startCloudPolling();render();await restoreLocation({initial:true});
-  }catch(err){showFeedback(`Код не подтверждён: ${err.message}`);}
+  }catch(err){
+    if(verified&&otpPending===pending)render();
+    const prefix=verified?'Код подтверждён, но вход в Literary не завершён':'Код не подтверждён';
+    showFeedback(`${prefix}: ${err.message}`);
+  }
 }
 
 async function refreshCloudFeed(){
@@ -1994,7 +1987,15 @@ async function refreshCloudFeed(){
   try{const cloud=await fetchPublicFeed();update(s=>{const linked=s.ui.page==='post'?s.posts.find(post=>post.cloudId===s.ui.postId):null;s.posts=linked&&!cloud.some(post=>post.id===linked.id)?[linked,...cloud]:cloud;s.cloud={...(s.cloud||{}),connected:true,serverOnline:true,lastSync:new Date().toISOString(),error:null};},{persist:false});cloudFeedLoaded=true;}catch(err){update(s=>{s.cloud={...(s.cloud||{}),connected:isCloudAuthenticated(),lastSync:null,error:err.message};},{persist:false});}
 }
 async function refreshIdentityData(user){
-  const [catalogs,details]=await Promise.all([fetchDiscoveryCatalogs(),fetchMyProfileDetails()]);mergeProfileDetails(user,details,catalogs);update(s=>{s.catalogs=catalogs;s.user=user;},{persist:true});
+  const [catalogResult,profileResult]=await Promise.allSettled([fetchDiscoveryCatalogs(),fetchMyProfileDetails()]);
+  const catalogs=catalogResult.status==='fulfilled'?catalogResult.value:state.catalogs;
+  for(const result of [catalogResult,profileResult]){
+    if(result.status!=='rejected')continue;
+    if(result.reason?.status===401)throw result.reason;
+    reportSyncIssue('Дополнительные данные профиля',result.reason);
+  }
+  if(profileResult.status==='fulfilled')mergeProfileDetails(user,profileResult.value,catalogs);
+  update(s=>{s.catalogs=catalogs;s.user=user;},{persist:true});
 }
 
 function restoreStudioDrafts(remote=[]){
@@ -2567,7 +2568,7 @@ app.addEventListener('submit',withOperation(async e=>{
   if(e.target.id==='annotationForm'){e.preventDefault();await saveAnnotation(new FormData(e.target));}
   if(e.target.id==='evaluationPublishForm'){e.preventDefault();const excerpt=String(new FormData(e.target).get('excerpt')||'');await saveWork('evaluation',excerpt);}
   if(e.target.id==='reviewForm'){e.preventDefault();await submitReview(new FormData(e.target));}
-  if(e.target.id==='postForm'){e.preventDefault();await submitPost(new FormData(e.target));}
+  if(e.target.id==='postForm'){e.preventDefault();await submitPost(e.target);}
   if(e.target.id==='reportForm'){e.preventDefault();const fd=new FormData(e.target);try{const report=await createReport({...Object.fromEntries(fd),operation:e.target.dataset.operation});if(!report?.id)throw new Error('Сервер не подтвердил создание жалобы');closeModal();notify('Жалоба отправлена модерации');}catch(err){showFeedback(`Не удалось отправить жалобу: ${err.message}`);}}
   if(e.target.id==='authorVerificationForm'){e.preventDefault();const fd=new FormData(e.target);try{await requestAuthorVerification(String(fd.get('note')||''),String(fd.get('links')||'').split('\n').map(value=>value.trim()).filter(Boolean),e.target.dataset.operation);closeModal();notify('Заявка отправлена. После проверки статус обновится.');}catch(err){showFeedback(`Не удалось отправить заявку: ${err.message}`);}}
   if(e.target.id==='postCommentForm'){e.preventDefault();await submitPostComment(new FormData(e.target));}
@@ -2822,11 +2823,20 @@ async function submitReview(fd){
   }
 }
 async function reactReview(id,kind){const review=state.reviews.find(x=>x.id===id);if(review?.cloudId){try{await setCloudReviewReaction(review.cloudId,kind);await refreshCloudLiterature();render();return;}catch(err){showFeedback(`Реакция не сохранена: ${err.message}`);return;}}update(s=>{const r=s.reviews.find(x=>x.id===id);if(!r)return;r.reactions??={helpful:0,disagree:0,unhelpful:0};const prev=r.myReaction||null;if(prev===kind){r.reactions[kind]=Math.max(0,(r.reactions[kind]||0)-1);r.myReaction=null;}else{if(prev)r.reactions[prev]=Math.max(0,(r.reactions[prev]||0)-1);r.reactions[kind]=(r.reactions[kind]||0)+1;r.myReaction=kind;}});render();}
-function postDialog(){openModal(`<h2>Новый пост</h2><form id="postForm"><label>Текст<textarea name="text" rows="5" placeholder="Что хотите рассказать?"></textarea></label><label>Фото или видео<input name="media" type="file" multiple accept="image/*,video/mp4,video/webm"></label><p class="muted">Фото и видео загружаются в Supabase Storage. Для медиа нужен облачный вход.</p><button class="primary wide">Опубликовать</button></form>`,'wide');}
-async function submitPost(fd){
+function postDialog(){openModal(`<h2>Новый пост</h2><form id="postForm"><label>Текст<textarea name="text" rows="5" maxlength="20000" placeholder="Что хотите рассказать?"></textarea></label><label>Фото или видео<input name="media" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm"></label><p class="muted">До 10 вложений, не больше 50 МиБ на файл.</p><button class="primary wide">Опубликовать</button></form>`,'wide');}
+const postAttempts=new WeakMap();
+async function submitPost(form){
+  const fd=new FormData(form);
   const text=String(fd.get('text')||'').trim();const files=fd.getAll('media').filter(x=>x&&x.size);if(!text&&!files.length)return;
   if(!isCloudAuthenticated()){showFeedback('Сессия закончилась. Войдите снова.');loginMode=true;render();return;}
-  try{await createCloudPost({text,files});update(s=>{s.ui.modal=null;},{persist:false});await refreshCloudFeed();render();}catch(err){showFeedback(`Не удалось опубликовать: ${err.message}`);}
+  const signature=JSON.stringify([text,files.map(file=>[file.name,file.type,file.size,file.lastModified])]);
+  let attempt=postAttempts.get(form);
+  if(attempt?.signature!==signature){
+    attempt={signature,id:crypto.randomUUID()};
+    postAttempts.set(form,attempt);
+  }
+  try{await createCloudPost({text,files,id:attempt.id});update(s=>{s.ui.modal=null;},{persist:false});await refreshCloudFeed();render();}
+  catch(err){showFeedback(`Не удалось опубликовать: ${err.message}`);}
 }
 async function likePost(id){const p=state.posts.find(x=>x.id===id);if(!p?.cloud){notify('Этот пост не является серверным');return;}try{await toggleCloudPostLike(p.cloudId);await refreshCloudFeed();const post=state.posts.find(item=>item.id===id);if(post)for(const button of app.querySelectorAll('[data-action="like-post"]'))if(button.dataset.id===id)button.textContent=`♡ ${post.likes}`;}catch(err){showFeedback(err.message);}}
 

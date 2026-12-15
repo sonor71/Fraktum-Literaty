@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBrowserHarness,createBackendFixture,POST_ID,PROFILE} from './browser-harness.js';
+import {createBrowserHarness,createBackendFixture,BACKEND_ORIGIN,POST_ID,PROFILE} from './browser-harness.js';
 
 let harness;
 test.before(async()=>{harness=await createBrowserHarness();});
@@ -94,6 +94,32 @@ test('feed creates image posts, persists likes, comments and comment reactions t
   await page.waitForFunction(()=>document.querySelector('.post-comment [data-kind="helpful"]')?.textContent.includes('1'));
   assert.equal(fixture.tables.lit_comment_reactions[0].reaction,'helpful');
   assertClean(scenario);
+});
+
+test('failed attachment upload leaves the post unpublished and the same form can retry',async t=>{
+  const scenario=await harness.scenario(t);
+  const {page,context,fixture}=scenario;
+  let firstPath;
+  await context.route(`${BACKEND_ORIGIN}/storage/v1/object/lit-post-media/**`,async route=>{
+    if(route.request().method()==='POST'&&!firstPath){
+      firstPath=new URL(route.request().url()).pathname;
+      await route.fulfill({status:503,headers:{'access-control-allow-origin':'*'},json:{message:'Storage temporarily unavailable'}});
+    }else await route.fallback();
+  });
+  await page.locator('[data-action="open-post"]').first().click();
+  await page.locator('#postForm [name="text"]').fill('Storage retry');
+  await page.locator('#postForm [name="media"]').setInputFiles(picture);
+  await page.locator('#postForm button').click();
+  await page.waitForSelector('#operationFeedback');
+  assert.match(await page.locator('#operationFeedback').innerText(),/Storage temporarily unavailable/);
+  assert.equal(fixture.tables.lit_posts.some(post=>post.body==='Storage retry'),false);
+  await page.locator('#postForm button').click();
+  await page.waitForSelector('#postForm',{state:'detached'});
+  const [submitted]=fixture.requests.filter(request=>request.pathname==='/rest/v1/rpc/lit_commit_feed_post');
+  assert.equal(firstPath,'/storage/v1/object/lit-post-media/'+submitted.body.p_media[0].storage_path);
+  assert.equal(fixture.tables.lit_posts.filter(post=>post.body==='Storage retry').length,1);
+  assert.deepEqual(fixture.failures,[]);
+  assert.ok(scenario.errors.every(error=>error.includes('503')));
 });
 
 test('messenger opens a direct chat, sends a message and creates a persistent project group',async t=>{

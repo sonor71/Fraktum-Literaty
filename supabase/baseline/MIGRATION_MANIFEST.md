@@ -39,3 +39,9 @@ The canonical in-repository history currently starts at the additive v0.19 bound
 - `20261201135354_administration_workflows.sql` — дела, апелляции, верификация, поддержка, объявления и административный API.
 
 [Порядок применения на стенде](../../ADMINISTRATION_BOOTSTRAP.md)
+
+### Совместимость с TatNet
+
+- `20261215132648_literary_tatnet_contract.sql` — проверка новой строки поста при RETURNING, атомарная фиксация ленты, права на комментарии и реакции, явное создание профиля и согласование исторического ACL диалогов.
+
+[Предварительная сверка фактической схемы и откат](../../TATNET_RELEASE.md)

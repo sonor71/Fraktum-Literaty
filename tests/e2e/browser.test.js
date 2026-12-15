@@ -62,6 +62,51 @@ test('login submits OTP and restores a real rendered profile with a fixture sess
   assertClean(scenario);
 });
 
+test('a username conflict can be corrected after OTP verification without requesting another code',async t=>{
+  const fixture=createBackendFixture();
+  fixture.tables.lit_profiles=[];
+  const scenario=await harness.scenario(t,{authenticated:false,fixture});
+  const {page,context}=scenario;
+  await context.route(`${BACKEND_ORIGIN}/rest/v1/lit_profiles?on_conflict=id`,async route=>{
+    if(route.request().method()==='POST'&&route.request().postDataJSON().username==='taken'){
+      await route.fulfill({status:409,headers:{'access-control-allow-origin':'*'},json:{code:'23505',message:'Username занят'}});
+    }else await route.fallback();
+  });
+  await page.locator('[data-action="choose-role"][data-role="reader"]').click();
+  for(const [name,value] of Object.entries({nickname:'New Reader',username:'taken',firstName:'New',lastName:'Reader',identifier:'new-reader@example.test'})){
+    await page.locator(`#registrationOtpRequestForm [name="${name}"]`).fill(value);
+  }
+  await page.locator('#registrationOtpRequestForm button[type="submit"]').click();
+  await page.locator('#otpVerifyForm [name="token"]').fill('123456');
+  await page.locator('#otpVerifyForm button[type="submit"]').click();
+  await page.waitForSelector('#otpVerifyForm [name="username"]');
+  assert.match(await page.locator('#operationFeedback').innerText(),/Username занят/);
+  await page.locator('#otpVerifyForm [name="username"]').fill('different-reader');
+  await page.locator('#otpVerifyForm button[type="submit"]').click();
+  await page.waitForSelector('.app-shell');
+  assert.equal(fixture.requests.filter(request=>request.pathname==='/auth/v1/verify').length,1);
+  assert.equal(fixture.tables.lit_profiles[0].username,'different-reader');
+  assert.deepEqual(fixture.failures,[]);
+  assert.ok(scenario.errors.every(error=>error.includes('409')));
+});
+
+test('logging in with a shared Auth account does not implicitly register in Literary',async t=>{
+  const fixture=createBackendFixture();
+  fixture.tables.lit_profiles=[];
+  const scenario=await harness.scenario(t,{authenticated:false,fixture});
+  const {page}=scenario;
+  await page.locator('[data-action="show-login"]').click();
+  await page.locator('#loginOtpRequestForm [name="identifier"]').fill('fhub-only@example.test');
+  await page.locator('#loginOtpRequestForm button[type="submit"]').click();
+  await page.locator('#otpVerifyForm [name="token"]').fill('123456');
+  await page.locator('#otpVerifyForm button[type="submit"]').click();
+  await page.waitForSelector('#operationFeedback');
+  assert.match(await page.locator('#operationFeedback').innerText(),/нет профиля FRAKTUM/);
+  assert.equal(await page.locator('.app-shell').count(),0);
+  assert.equal(fixture.requests.some(request=>request.method==='POST'&&request.pathname==='/rest/v1/lit_profiles'),false);
+  assertClean(scenario);
+});
+
 test('async auth failure shows feedback, disables the pressed control and preserves typed fields',async t=>{
   const scenario=await harness.scenario(t,{authenticated:false});
   const {page,context}=scenario;
