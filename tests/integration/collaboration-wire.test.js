@@ -125,3 +125,30 @@ test('the real WebSocket checks authenticated identity, operation privileges and
   await ending.wait('room');
   assert.equal((await ending.close)[0],4401);
 });
+
+test('session expiry sends a close frame even when the previous heartbeat has no pong',{timeout:10000},async t=>{
+  const server=createServer();
+  const role={role:'observer',paused:false};
+  const now=Date.now();
+  const expiresAt=now+60_000;
+  let time=now;
+  t.mock.method(Date,'now',()=>time);
+  const gateway=attachCollaborationSocket(server,{
+    store:{access:async()=>role,enter:async()=>({name:'Читатель',role,layout:{},blocks:new Map(),images:new Map()})},
+    authenticate:async()=>({id:author,expiresAt}),origin,heartbeat:100
+  });
+  const url=`ws://127.0.0.1:${await listen(server)}/collaboration/${collaborationProject}`;
+  const socket=new WebSocket(url,{origin,autoPong:false});
+  t.after(async()=>{
+    gateway.close();
+    await new Promise(resolve=>server.close(resolve));
+  });
+  await once(socket,'open');
+  const firstFrame=once(socket,'message');
+  const closing=once(socket,'close');
+  socket.send(JSON.stringify({type:'hello',token:'session-fixture'}));
+  assert.equal(JSON.parse((await firstFrame)[0]).type,'room');
+  await once(socket,'ping');
+  time=expiresAt;
+  assert.equal((await closing)[0],4401);
+});
