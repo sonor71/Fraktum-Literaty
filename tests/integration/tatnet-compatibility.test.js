@@ -88,6 +88,8 @@ test('direct INSERT RETURNING works while TatNet memberships and FHub remain unt
   assert.deepEqual(after,before);
   await assert.rejects(db.acting(reader,sql=>sql.query(
     "insert into public.lit_posts(id,author_id,body) values($1,$2,'Подмена') returning id",[crypto.randomUUID(),author])),denied);
+  await assert.rejects(rows(null,'insert into public.lit_comments(id,author_id,post_id,body) values($1,$2,$3,$4)',
+    [crypto.randomUUID(),author,firstId,'Анонимная запись']),denied);
 });
 
 test('closed post and its comments and reactions stay invisible outside the membership',async()=>{
@@ -138,6 +140,7 @@ test('shared Auth does not create profiles and a signed-in user can explicitly r
   const account=crypto.randomUUID(),other=crypto.randomUUID();
   await db.admin(sql=>sql.query('insert into auth.users(id) values($1),($2)',[account,other]));
   assert.deepEqual(await rows(account,'select id from public.lit_profiles where id=$1',[account]),[]);
+  await assert.rejects(rows(null,"insert into public.lit_profiles(id,username,account_role) values($1,'anon-profile','reader')",[other]),denied);
   const start=(id)=>rows(account,"insert into public.lit_profiles(id,username,nickname,account_role,wanted_genres) values($1,'tatnet-reader','Имя','reader',array['Фэнтези']) on conflict(id) do nothing returning id",[id]);
   await assert.rejects(start(other),denied);
   assert.deepEqual(await start(account),[{id:account}]);

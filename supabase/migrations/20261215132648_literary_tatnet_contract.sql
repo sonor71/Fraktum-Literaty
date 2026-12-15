@@ -58,12 +58,14 @@ $$;
 revoke all on function lit_private.tatnet_comment_visible(uuid) from public,anon,authenticated;
 grant execute on function lit_private.tatnet_comment_visible(uuid) to anon,authenticated;
 
-create policy tatnet_comment_insert_scope on public.lit_comments as restrictive for insert to authenticated
+create policy tatnet_comment_insert_scope on public.lit_comments as restrictive for insert to anon,authenticated
   with check(author_id=(select auth.uid()) and (post_id is null or lit_private.admin_post_access(post_id))
     and (work_id is null or lit_private.admin_public_work(work_id)));
-create policy tatnet_comment_update_scope on public.lit_comments as restrictive for update to authenticated
+create policy tatnet_comment_update_scope on public.lit_comments as restrictive for update to anon,authenticated
   using(author_id=(select auth.uid())) with check(author_id=(select auth.uid())
     and (post_id is null or lit_private.admin_post_access(post_id)) and (work_id is null or lit_private.admin_public_work(work_id)));
+create policy tatnet_comment_delete_scope on public.lit_comments as restrictive for delete to anon,authenticated
+  using(author_id=(select auth.uid()));
 
 do $$
 declare item record;
@@ -74,9 +76,9 @@ begin
   ) as entry(relation,visible)
   loop
     execute format('create policy tatnet_reaction_read_scope on public.%I as restrictive for select to anon,authenticated using (%s)',item.relation,item.visible);
-    execute format('create policy tatnet_reaction_insert_scope on public.%I as restrictive for insert to authenticated with check (user_id=(select auth.uid()) and %s)',item.relation,item.visible);
-    execute format('create policy tatnet_reaction_update_scope on public.%I as restrictive for update to authenticated using (user_id=(select auth.uid())) with check (user_id=(select auth.uid()) and %s)',item.relation,item.visible);
-    execute format('create policy tatnet_reaction_delete_scope on public.%I as restrictive for delete to authenticated using (user_id=(select auth.uid()))',item.relation);
+    execute format('create policy tatnet_reaction_insert_scope on public.%I as restrictive for insert to anon,authenticated with check (user_id=(select auth.uid()) and %s)',item.relation,item.visible);
+    execute format('create policy tatnet_reaction_update_scope on public.%I as restrictive for update to anon,authenticated using (user_id=(select auth.uid())) with check (user_id=(select auth.uid()) and %s)',item.relation,item.visible);
+    execute format('create policy tatnet_reaction_delete_scope on public.%I as restrictive for delete to anon,authenticated using (user_id=(select auth.uid()))',item.relation);
   end loop;
 end
 $$;
@@ -87,7 +89,7 @@ grant insert (id,username,nickname,first_name,last_name,account_role,wanted_genr
   on public.lit_profiles to authenticated;
 create policy tatnet_profile_onboarding on public.lit_profiles for insert to authenticated
   with check(id=(select auth.uid()) and coalesce((select auth.jwt()->>'is_anonymous'),'false')='false');
-create policy tatnet_profile_onboarding_scope on public.lit_profiles as restrictive for insert to authenticated
+create policy tatnet_profile_onboarding_scope on public.lit_profiles as restrictive for insert to anon,authenticated
   with check(id=(select auth.uid()) and coalesce((select auth.jwt()->>'is_anonymous'),'false')='false'
     and author_verified is not true and is_admin is not true
     and coalesce(xp,0)=0 and coalesce(reviewer_reputation,0)=0);
