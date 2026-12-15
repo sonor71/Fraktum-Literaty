@@ -125,7 +125,8 @@ test('two browser sessions converge across editing, restart, offline recovery an
   await owner.page.mouse.down();
   await owner.page.mouse.move(box.x+box.width/2+45,box.y+box.height/2+20,{steps:5});
   await owner.page.mouse.up();
-  await guest.page.waitForFunction(()=>parseFloat(document.querySelector('[data-collab-action="image"]').style.left)>20);
+  await Promise.all([owner.page,guest.page].map(page=>
+    page.waitForFunction(()=>parseFloat(document.querySelector('[data-collab-action="image"]')?.style.left)>20)));
   const guestImage=guest.page.getByRole('button',{name:'Иллюстрация маяка'});
   assert.equal(await image.getAttribute('style'),await guestImage.getAttribute('style'));
   await choosePage(guest.page,1,'Глава на другом берегу.');
