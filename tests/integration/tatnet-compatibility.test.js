@@ -219,18 +219,23 @@ test('real PostgREST returns committed posts and isolates membership from Data A
   const post=await fetch(new URL('/lit_posts',url),{method:'POST',headers,body:JSON.stringify({id,author_id:author,body:'PostgREST'})});
   assert.equal(post.status,201);
   assert.equal((await post.json())[0].id,id);
+  // NOTIFY is processed asynchronously by the separate PostgREST process.
+  const callWhenCached=async (name,body)=>{
+    let response,result;
+    for(let attempt=0;attempt<30;attempt++){
+      response=await fetch(new URL('/rpc/'+name,url),{method:'POST',headers,body:JSON.stringify(body)});
+      result=await response.json();
+      if(response.status!==404||result.code!=='PGRST202')break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.equal(response.status,200,JSON.stringify(result));
+    return result;
+  };
   const sealed=crypto.randomUUID();
-  const rpc=await fetch(new URL('/rpc/lit_commit_feed_post',url),{
-    method:'POST',headers,body:JSON.stringify({p_id:sealed,p_body:'Атомарная публикация',p_media:[]})
-  });
-  assert.equal(rpc.status,200);
-  const result=await rpc.json();
+  const result=await callWhenCached('lit_commit_feed_post',{p_id:sealed,p_body:'Атомарная публикация',p_media:[]});
   assert.equal((Array.isArray(result)?result[0]:result).id,sealed);
-  const profile=await fetch(new URL('/rpc/lit_save_my_profile',url),{
-    method:'POST',headers,body:JSON.stringify({p_profile:{nickname:'Профиль через PostgREST'},p_details:{}})
-  });
-  assert.equal(profile.status,200);
-  assert.match(JSON.stringify(await profile.json()),/Профиль через PostgREST/);
+  const profile=await callWhenCached('lit_save_my_profile',{p_profile:{nickname:'Профиль через PostgREST'},p_details:{}});
+  assert.match(JSON.stringify(profile),/Профиль через PostgREST/);
   const attempts=await fetch(new URL('/lit_community_members?select=user_id',url),{headers});
   assert.equal(attempts.status,403);
   assert.equal((await attempts.json()).code,'42501');

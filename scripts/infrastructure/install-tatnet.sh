@@ -39,7 +39,7 @@ fi
 sql() { psql "service=$LIT_TATNET_DB_SERVICE" -X -v ON_ERROR_STOP=1 "$@"; }
 gate=supabase/diagnostics/tatnet_release_gate.sql
 sql -v installed=false -f "$gate"
-curl -fsS --max-time 10 -H "apikey: $VITE_SUPABASE_PUBLISHABLE_KEY" "${VITE_SUPABASE_URL%/}/auth/v1/health" >/dev/null
+node scripts/infrastructure/probe-tatnet-api.mjs --auth-only
 [[ "$operation" = install ]] || exit 0
 
 umask 077
@@ -51,7 +51,9 @@ prepared=$(mktemp -d "$state/release-$sha.XXXXXX")
 node scripts/infrastructure/configure-tatnet-web.mjs --directory "$prepared/public"
 if [[ -z "${LIT_WEB_IMAGE:-}" ]]; then
   LIT_WEB_IMAGE="literary-tatnet:$sha"
-  git archive HEAD | docker build --target web -f infra/self-host/Dockerfile --build-arg "COMMIT_SHA=$sha" \
+  build_options=()
+  if [[ -n "${LIT_BUILD_CA_FILE:-}" ]]; then build_options+=(--secret "id=proxy_ca,src=$LIT_BUILD_CA_FILE"); fi
+  git archive HEAD | docker build "${build_options[@]}" --target web -f infra/self-host/Dockerfile --build-arg "COMMIT_SHA=$sha" \
     --build-arg "BUILD_ID=tatnet-$sha" --tag "$LIT_WEB_IMAGE" -
 else
   [[ "$LIT_WEB_IMAGE" =~ @sha256:[a-f0-9]{64}$ ]] || { printf 'Pin LIT_WEB_IMAGE by digest\n' >&2; exit 1; }
@@ -69,6 +71,7 @@ if [[ $(sql -qAt -c "select to_regprocedure('public.lit_commit_feed_post(uuid,te
   sql -f supabase/migrations/20261215132648_literary_tatnet_contract.sql
 fi
 sql -v installed=true -f "$gate"
+node scripts/infrastructure/probe-tatnet-api.mjs
 if ! activate "$prepared/compose.env" || ! curl -fsS --max-time 5 "http://127.0.0.1:$LIT_WEB_PORT/build-info.json" |
   node -e 'if(JSON.parse(require("node:fs").readFileSync(0)).commit!==process.argv[1])process.exit(1)' "$sha"; then
   if [[ -s "$state/active.env" ]]; then activate "$state/active.env"; else compose "$prepared/compose.env" stop web; fi
