@@ -1,4 +1,5 @@
 import {config} from './config.js';
+import {createEmailOtpGate} from './auth/EmailOtp.js';
 import {workAssetRef,storageSignedUrl} from './editor/WorkAsset.js';
 import {studioCommitPayload} from './editor/StudioDraft.js';
 import {validateProfileImage} from './profile/ProfileMediaService.js';
@@ -78,18 +79,22 @@ export async function signOut(){
   finally{saveSession(null);}
 }
 
-export async function requestOtp({method,identifier,createUser=false,metadata={}}){
-  const key=method==='phone'?'phone':'email';
-  const body={[key]:identifier,create_user:!!createUser};
+const otpGate=createEmailOtpGate({key:`fraktum-email-otp:${SUPABASE_URL}`});
+export const otpRetrySeconds=()=>otpGate.remainingSeconds();
+export async function requestOtp({method='email',identifier,createUser=false,metadata={}}){
+  if(method!=='email')throw new Error('Вход доступен только по электронной почте.');
+  const body={email:identifier,create_user:!!createUser};
   if(createUser&&metadata&&Object.keys(metadata).length)body.data=metadata;
-  if(method==='phone')body.channel='sms';
-  const res=await fetch(`${SUPABASE_URL}/auth/v1/otp`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
-  return parse(res,'Supabase Auth');
+  return otpGate.send(async()=>{
+    const res=await fetch(`${SUPABASE_URL}/auth/v1/otp`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    try{return await parse(res,'Supabase Auth');}
+    catch(error){if(error.status===429)error.retryAfter=res.headers.get('Retry-After');throw error;}
+  });
 }
 
-export async function verifyOtp({method,identifier,token}){
-  const body={type:method==='phone'?'sms':'email',token:String(token||'').trim()};
-  if(method==='phone')body.phone=identifier;else body.email=identifier;
+export async function verifyOtp({method='email',identifier,token}){
+  if(method!=='email')throw new Error('Вход доступен только по электронной почте.');
+  const body={type:'email',token:String(token||'').trim(),email:identifier};
   const res=await fetch(`${SUPABASE_URL}/auth/v1/verify`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await parse(res,'Supabase Auth');
   if(data?.access_token)saveSession({...data,expires_at:Math.floor(Date.now()/1000)+(data.expires_in||3600)});
