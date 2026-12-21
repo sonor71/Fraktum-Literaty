@@ -1,3 +1,4 @@
+import {canUseStudio} from './editor/StudioAccess.js';
 import {studioStylesheet} from './editor/StudioStyles.js';
 import {sheetCSS,sheetMetrics} from './editor/Paper.js';
 import {studioRibbon} from './editor/StudioRibbon.js';
@@ -93,10 +94,11 @@ export function registration(role,auth={}){
 export function shell(content){
   const u=me();
   const author=u.role==='author';
+  const studio=canUseStudio(u);
   const serverOnline=!!state.cloud?.serverOnline;
   const nav=[
     ['home','Главная'],['evaluate','Оценить'],['read','Читать'],['library','Библиотека'],['communities','Сообщества'],
-    [author?'create':'notes',author?'Создать':'Мои заметки'],...(author?[['feedback','Обратная связь']]:[]),['messages','Сообщения'],['assistance','Поддержка'],
+    [studio?'create':'notes',studio?'Создать':'Мои заметки'],...(studio?[['feedback','Обратная связь']]:[]),['messages','Сообщения'],['assistance','Поддержка'],
     ...(u.isAdmin?[['admin','Админ-панель']]:[])
   ];
   const unread=(state.notifications||[]).filter(n=>!n.read_at).length;
@@ -104,7 +106,7 @@ export function shell(content){
     <aside class="sidebar ${state.ui.sidebarOpen?'open':''}">
       <div class="sidebar-head"><b>Меню</b><button class="sidebar-close" data-action="toggle-sidebar" title="Закрыть меню">×</button></div>
       <nav>${nav.map(([id,label])=>`<button data-action="navigate" data-page="${id}" class="${(state.ui.page===id||(id==='evaluate'&&state.ui.page==='evaluation'))?'active':''}">${label}</button>`).join('')}</nav>
-      <div class="side-user"><b>${esc(u.nickname||u.name)}</b>${deployedBuildIdentity()}<small>${author?'Автор ✓ · может читать и рецензировать':'Читатель'} · уровень ${xpToLevel(u.xp)}</small>${author?'':`<button data-action="switch-role">Стать автором</button>`}</div>
+      <div class="side-user"><b>${esc(u.nickname||u.name)}</b>${deployedBuildIdentity()}<small>${author?'Автор ✓ · может читать и рецензировать':u.isAdmin?'Сотрудник · доступ к студии':'Читатель'} · уровень ${xpToLevel(u.xp)}</small>${author?'':`<button data-action="switch-role">Стать автором</button>`}</div>
     </aside>
     <button class="sidebar-backdrop ${state.ui.sidebarOpen?'show':''}" data-action="toggle-sidebar" aria-label="Закрыть меню"></button>
     <div class="content-shell"><header class="topbar"><button class="menu-toggle" data-action="toggle-sidebar" aria-label="Открыть меню" title="Меню"><span></span><span></span><span></span></button><div class="search"><input id="globalSearch" placeholder="Поиск книг и авторов"></div><div class="level-mini"><span>XP ${u.xp}</span>${progress(((u.xp%200)/200)*100)}</div><span class="cloud-state ${serverOnline?'online':'local'}" title="${serverOnline?'Supabase отвечает':'Нет соединения с Supabase'}">${serverOnline?'☁ Онлайн':'☁ Офлайн'}</span><button class="notification-bell ${unread?'has-unread':''}" data-action="open-notifications" title="Уведомления">🔔${unread?`<i>${unread>99?'99+':unread}</i>`:''}</button><button class="avatar-btn" data-action="navigate" data-page="profile">${esc((u.nickname||u.name||"?").slice(0,1).toUpperCase())}</button>${u.cloud?`<button class="cloud-logout" data-action="cloud-logout" title="Выйти из облака">↪</button>`:`<button class="cloud-connect" data-action="cloud-login">Подключить аккаунт</button>`}</header>
@@ -153,7 +155,7 @@ function launchChecklist(){
     ['Добавлено произведение в библиотеку',state.library.later.length+state.library.reading.length+state.library.completed.length>0],
     ['Оставлена первая рецензия',state.reviews.some(r=>r.authorId===u.id)],
     ['Есть сообщество',state.joinedCommunities.length>0],
-    ...(u.role==='author'?[['Создан авторский проект',myWorks().length>0]]:[])
+    ...(canUseStudio(u)?[['Создан авторский проект',myWorks().length>0]]:[])
   ];
   const done=items.filter(x=>x[1]).length;
   const pct=Math.round(done/items.length*100);
@@ -268,7 +270,7 @@ export function createPage(){
     return shell(`<article class="collab-studio"><nav class="collab-tabs"><button type="button" data-action="collaboration-leave">Мои проекты</button>
       ${collaborationInbox()}</nav><section id="collaborationHost" data-room="${esc(state.ui.collaborationId)}"></section></article>`);
   }
-  if(me().role!=='author') return notesPage();
+  if(!canUseStudio(me())) return notesPage();
   const own=myWorks();
   const selected=state.ui.selectedStudioWorkId==='__new__'?null:(own.find(work=>work.id===state.ui.selectedStudioWorkId)||own[0]);
   const center=state.ui.selectedStudioWorkId==='__new__'?createWizard():selected?(state.collaborationProjects?.some(room=>room.id===selected.draftId)?
@@ -431,6 +433,6 @@ export function analyticsPage(){
 
 function reviewCard(r){
   const w=workById(r.workId);
-  const canReply=!!(w && me()?.role==='author' && w.authorId===me()?.id);
+  const canReply=!!(w && canUseStudio(me()) && w.authorId===me()?.id);
   return `<article class="review"><div class="row spread"><div><b>${r.anonymous?'Анонимный читатель':esc(r.author)}</b><small> · ${w?esc(w.title):''} · v${esc(r.version)} · ${(r.scope||'evaluation')==='full'?'полное чтение':'оценка отрывка'}</small></div>${stars(r.rating)}</div><p>${esc(r.comment)}</p>${r.annotations?.length?`<details><summary>${r.annotations.length} пометок в тексте</summary>${r.annotations.map(a=>`<blockquote><b>${esc(a.label)}</b> — “${esc(a.quote)}”${a.comment?`<br>${esc(a.comment)}`:''}</blockquote>`).join('')}</details>`:''}${r.authorReply?`<div class="author-reply"><b>Ответ автора</b><p>${esc(r.authorReply)}</p></div>`:''}<div class="reaction-bar"><button class="${r.myReaction==='helpful'?'active':''}" data-action="react-review" data-id="${r.id}" data-kind="helpful">👍 Полезно ${r.reactions.helpful}</button><button class="${r.myReaction==='disagree'?'active':''}" data-action="react-review" data-id="${r.id}" data-kind="disagree">≠ Не согласен ${r.reactions.disagree}</button><button class="${r.myReaction==='unhelpful'?'active':''}" data-action="react-review" data-id="${r.id}" data-kind="unhelpful">👎 Бесполезно ${r.reactions.unhelpful}</button>${canReply?`<button disabled title="Облачные ответы автора пока недоступны">Ответить · Скоро</button>`:''}<button data-action="report-content" data-target-type="review" data-target-id="${r.id}">Пожаловаться</button></div></article>`;
 }

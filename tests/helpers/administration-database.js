@@ -45,7 +45,7 @@ export async function administrationDatabase(){
       await sql.query('insert into auth.users(id) values($1)',[actor]);
       await sql.query('insert into auth.sessions(id,user_id) values($1,$2)',[session,actor]);
     }
-    for(const file of ['20261201135349_administration_permissions','20261201135352_administration_safety','20261201135354_administration_workflows']){
+    for(const file of ['20261201135349_administration_permissions','20261201135352_administration_safety','20261201135354_administration_workflows','20261221144000_studio_staff_access']){
       await sql.exec(await migration(file));
     }
   });
