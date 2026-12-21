@@ -22,7 +22,7 @@ import {ANNOTATION_TYPES,FEEDBACK_CATEGORIES} from './data.js';
 import * as pages from './pages.js';
 import {esc,modal,toast} from './ui.js';
 import {showFeedback,withOperation} from './feedback/OperationFeedback.js';
-import {ensureSession,getSession,signOut,getMyProfile,updateMyProfile,fetchPublicFeed,createCloudPost,toggleCloudPostLike,fetchPostComments,createCloudComment,setCloudCommentReaction,isCloudAuthenticated,requestOtp,verifyOtp,createMyProfile,checkServerConnection,findProfileByUsername,getOrCreateDirectConversation,getConversationPeer,createCloudCall,fetchIncomingCalls,getCloudCall,setCloudCallStatus,sendCloudCallSignal,fetchCloudCallSignals,fetchNotifications,markNotificationRead,markAllNotificationsRead,createReport,requestAuthorVerification,fetchMyVerificationRequests,fetchCloudLiterature,saveCloudStudioDraft,signWorkAsset,saveCloudReview,setCloudReviewReaction,saveCloudReadingProgress,uploadWorkAsset,publicObjectUrl,fetchDiscoveryCatalogs,fetchMyProfileDetails,replaceMyProfileDetails,uploadProfileMedia,createEvaluationSession,completeEvaluationItem,fetchEvaluationCatalog,createCloudAnnotation,deleteCloudAnnotation,fetchAuthorFeedback,rpc} from './cloud.js';
+import {ensureSession,getSession,signOut,getMyProfile,updateMyProfile,fetchPublicFeed,createCloudPost,toggleCloudPostLike,fetchPostComments,createCloudComment,setCloudCommentReaction,isCloudAuthenticated,requestOtp,otpRetrySeconds,verifyOtp,createMyProfile,checkServerConnection,findProfileByUsername,getOrCreateDirectConversation,getConversationPeer,createCloudCall,fetchIncomingCalls,getCloudCall,setCloudCallStatus,sendCloudCallSignal,fetchCloudCallSignals,fetchNotifications,markNotificationRead,markAllNotificationsRead,createReport,requestAuthorVerification,fetchMyVerificationRequests,fetchCloudLiterature,saveCloudStudioDraft,signWorkAsset,saveCloudReview,setCloudReviewReaction,saveCloudReadingProgress,uploadWorkAsset,publicObjectUrl,fetchDiscoveryCatalogs,fetchMyProfileDetails,replaceMyProfileDetails,uploadProfileMedia,createEvaluationSession,completeEvaluationItem,fetchEvaluationCatalog,createCloudAnnotation,deleteCloudAnnotation,fetchAuthorFeedback,rpc} from './cloud.js';
 import {AssetService} from './editor/AssetService.js';
 import {CallSession,CALL_STATUS_LABELS} from './CallSession.js';
 import {chapterRange,duplicateChapter,duplicatePage,pageLabel} from './editor/StudioStructure.js';
@@ -74,7 +74,7 @@ const chat=new ChatController({transport:new PollingChatTransport(new SupabaseCh
 let signupRole=null;
 let loginMode=false;
 let forceAuthScreen=false;
-let authMethod='email';
+let otpControlsTimer=null;
 let otpPending=null;
 let cloudFeedLoaded=false;
 let readerFont=18;
@@ -127,6 +127,7 @@ const editorRoot=createPageHistory({
   }
 });
 document.addEventListener('keydown',event=>{
+  if(typeof event.key!=='string')return;
   const key=event.key.toLowerCase();
   if(!(event.ctrlKey||event.metaKey)||!['z','y'].includes(key)||!document.querySelector('#freePageCanvas'))return;
   if(event.target.closest?.('input,textarea,[contenteditable="true"]'))return;
@@ -185,8 +186,8 @@ function render(){
   if(pendingCompositions.size)editorRoot.commit();
   pendingCompositions.clear();
   activeTextEditor=null;
-  if(!authReady){detachAdministration();detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к FRAKTUM…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
-  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachAdministration();detachCommunity();detachCollaboration();workImages.setActor(null);const auth={method:authMethod,pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
+  if(!authReady){detachAdministration();detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к Фрактум Библиотеке…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
+  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachAdministration();detachCommunity();detachCollaboration();workImages.setActor(null);const auth={pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
   const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,developers:pages.developerPortal,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,assistance:pages.assistancePage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();
@@ -330,7 +331,20 @@ function attachDialogControls(root){
   }
 }
 
+function updateOtpControls(){
+  const controls=document.querySelectorAll('[data-otp-send]');
+  const seconds=otpRetrySeconds();
+  for(const control of controls){
+    if(control.getAttribute('aria-busy')==='true')continue;
+    control.disabled=seconds>0;
+    control.textContent=seconds>0?`Повтор через ${seconds} с`:control.dataset.otpLabel;
+  }
+  if(!controls.length){clearInterval(otpControlsTimer);otpControlsTimer=null;}
+}
 function attachSpecial(){
+  clearInterval(otpControlsTimer);otpControlsTimer=null;
+  updateOtpControls();
+  if(document.querySelector('[data-otp-send]'))otpControlsTimer=setInterval(updateOtpControls,500);
   const studioForm=document.querySelector('#workEditor');
   if(studioForm){
     const metadataNames=new Set(['title','kind','summary','contentRating','formatId','genres','audienceIds','tagIds','targetType','evaluationTarget','evaluationText','feedback']);
@@ -1002,7 +1016,7 @@ function attachCanvasInteractions(){
     });
   });
   const wanted=state.ui.canvasSelectedObjectId;const target=wanted?canvas.querySelector(`[data-object-id="${CSS.escape(wanted)}"]`):null;if(target)selectCanvasObject(target);
-  if(!document.body.dataset.canvasKeysBound){document.body.dataset.canvasKeysBound='1';document.addEventListener('keydown',e=>{const obj=selectedCanvasObject;if(!obj||!document.body.contains(obj))return;const inText=e.target.closest?.('.canvas-text-content,input,textarea,select');if(inText)return;if((e.key==='Delete'||e.key==='Backspace')){e.preventDefault();deleteSelectedCanvasObject();return;}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){e.preventDefault();duplicateSelectedCanvasObject();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)&&obj.dataset.locked!=='1'){e.preventDefault();editorRoot.begin('keyboard move');if(obj.dataset.objectType==='image')obj.dataset.layoutMode='free';const step=e.shiftKey?10:1;let x=Number(obj.dataset.x)||0,y=Number(obj.dataset.y)||0,w=Number(obj.dataset.w)||100,h=Number(obj.dataset.h)||100;if(e.key==='ArrowLeft')x-=step;if(e.key==='ArrowRight')x+=step;if(e.key==='ArrowUp')y-=step;if(e.key==='ArrowDown')y+=step;obj.dataset.x=String(clampCanvas(x,0,PAGE_CANVAS_W-w));obj.dataset.y=String(clampCanvas(y,0,PAGE_CANVAS_H-h));applyCanvasObjectGeometry(obj);syncCanvasDomToState();editorRoot.commit();scheduleStudioAutosave();attachCanvasWrapProxies();}if(e.key==='Escape')selectCanvasObject(null);});}
+  if(!document.body.dataset.canvasKeysBound){document.body.dataset.canvasKeysBound='1';document.addEventListener('keydown',e=>{const obj=selectedCanvasObject;if(!obj||!document.body.contains(obj))return;const inText=e.target.closest?.('.canvas-text-content,input,textarea,select');if(inText)return;if((e.key==='Delete'||e.key==='Backspace')){e.preventDefault();deleteSelectedCanvasObject();return;}if((e.ctrlKey||e.metaKey)&&typeof e.key==='string'&&e.key.toLowerCase()==='d'){e.preventDefault();duplicateSelectedCanvasObject();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)&&obj.dataset.locked!=='1'){e.preventDefault();editorRoot.begin('keyboard move');if(obj.dataset.objectType==='image')obj.dataset.layoutMode='free';const step=e.shiftKey?10:1;let x=Number(obj.dataset.x)||0,y=Number(obj.dataset.y)||0,w=Number(obj.dataset.w)||100,h=Number(obj.dataset.h)||100;if(e.key==='ArrowLeft')x-=step;if(e.key==='ArrowRight')x+=step;if(e.key==='ArrowUp')y-=step;if(e.key==='ArrowDown')y+=step;obj.dataset.x=String(clampCanvas(x,0,PAGE_CANVAS_W-w));obj.dataset.y=String(clampCanvas(y,0,PAGE_CANVAS_H-h));applyCanvasObjectGeometry(obj);syncCanvasDomToState();editorRoot.commit();scheduleStudioAutosave();attachCanvasWrapProxies();}if(e.key==='Escape')selectCanvasObject(null);});}
 }
 async function placeUploadedImages(files,x,y){
   const ctx=currentCanvasState();
@@ -1878,10 +1892,8 @@ function saveStudioStatistics(form){
   openStudioStatistics();
 }
 
-function cleanIdentifier(method,value){
-  const raw=String(value||'').trim();
-  if(method==='phone')return raw.replace(/[\s()\-]/g,'');
-  return raw.toLowerCase();
+function cleanIdentifier(value){
+  return String(value||'').trim().toLowerCase();
 }
 function cloudUserFrom(profile,authUser,fallback={}){
   return {
@@ -1929,27 +1941,25 @@ async function handleRegistrationOtpRequest(e){
   const firstName=String(fd.get('firstName')||'').trim();
   const lastName=String(fd.get('lastName')||'').trim();
   const username=String(fd.get('username')||'').trim().replace(/^@/,'');
-  const identifier=cleanIdentifier(authMethod,fd.get('identifier'));
-  if(authMethod==='phone'&&!/^\+\d{7,15}$/.test(identifier)){showFeedback('Телефон укажите в международном формате, например +79991234567.');return;}
+  const identifier=cleanIdentifier(fd.get('identifier'));
   const metadata={username,nickname,first_name:firstName,last_name:lastName,account_role:role};
   try{
-    await requestOtp({method:authMethod,identifier,createUser:true,metadata});
-    otpPending={mode:'register',method:authMethod,identifier,role,registration:{nickname,firstName,lastName,username,preferences:genres,avoid,email:authMethod==='email'?identifier:'',phone:authMethod==='phone'?identifier:''},metadata};
+    await requestOtp({method:'email',identifier,createUser:true,metadata});
+    otpPending={mode:'register',method:'email',identifier,role,registration:{nickname,firstName,lastName,username,preferences:genres,avoid,email:identifier},metadata};
     render();
   }catch(err){showFeedback(`Не удалось отправить код: ${err.message}`);}
 }
 async function handleLoginOtpRequest(e){
-  e.preventDefault();const fd=new FormData(e.currentTarget);const identifier=cleanIdentifier(authMethod,fd.get('identifier'));
-  if(authMethod==='phone'&&!/^\+\d{7,15}$/.test(identifier)){showFeedback('Телефон укажите в международном формате, например +79991234567.');return;}
+  e.preventDefault();const fd=new FormData(e.currentTarget);const identifier=cleanIdentifier(fd.get('identifier'));
   try{
-    await requestOtp({method:authMethod,identifier,createUser:false});
-    otpPending={mode:'login',method:authMethod,identifier};render();
+    await requestOtp({method:'email',identifier,createUser:false});
+    otpPending={mode:'login',method:'email',identifier};render();
   }catch(err){showFeedback(`Не удалось отправить код: ${err.message}`);}
 }
 async function resendOtp(){
   if(!otpPending)return;
   try{
-    await requestOtp({method:otpPending.method,identifier:otpPending.identifier,createUser:otpPending.mode==='register',metadata:otpPending.metadata||{}});
+    await requestOtp({method:'email',identifier:otpPending.identifier,createUser:otpPending.mode==='register',metadata:otpPending.metadata||{}});
     showFeedback('Код отправлен повторно');
   }catch(err){showFeedback(`Не удалось повторно отправить код: ${err.message}`);}
 }
@@ -1958,7 +1968,7 @@ async function handleOtpVerify(e){
   const token=String(new FormData(e.currentTarget).get('token')||'').trim();
   if(!token){showFeedback('Введите код из сообщения.');return;}
   try{
-    const auth=await verifyOtp({method:otpPending.method,identifier:otpPending.identifier,token});
+    const auth=await verifyOtp({method:'email',identifier:otpPending.identifier,token});
     if(!auth?.access_token||!auth?.user)throw new Error('Supabase не вернул активную сессию');
     const fallback=otpPending.registration||{};
     let profile=await waitForProfile();
@@ -1972,7 +1982,7 @@ async function handleOtpVerify(e){
         role:'reader'
       });
     }
-    if(!profile)throw new Error('Для этого аккаунта ещё нет профиля FRAKTUM. Нажмите «Регистрация», чтобы создать его.');
+    if(!profile)throw new Error('Для этого аккаунта ещё нет профиля Фрактум Библиотеки. Нажмите «Регистрация», чтобы создать его.');
     if(otpPending.mode==='register'){
       const updated=await updateMyProfile({wanted_genres:fallback.preferences||[],unwanted_genres:fallback.avoid||[]}).catch(()=>null);
       if(updated) profile=updated;
@@ -2377,7 +2387,6 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='choose-role'){signupRole=el.dataset.role;loginMode=false;otpPending=null;render();return;}
   if(action==='show-login'){loginMode=true;signupRole=null;otpPending=null;render();return;}
   if(action==='show-signup'){loginMode=false;signupRole=null;otpPending=null;render();return;}
-  if(action==='auth-method'){authMethod=el.dataset.method==='phone'?'phone':'email';otpPending=null;render();return;}
   if(action==='cancel-otp'){otpPending=null;render();return;}
   if(action==='resend-otp'){return resendOtp();}
   if(action==='cloud-login'){forceAuthScreen=true;loginMode=true;signupRole=null;otpPending=null;render();return;}
@@ -2667,7 +2676,7 @@ async function endCall(updateServer=true){
 function switchRole(){
   if(state.user.role==='author'){ notify('Автор уже имеет все возможности читателя.'); return; }
   if(state.user.verified){ update(s=>{s.user.role='author';s.ui.page='create';});render();return; }
-  openModal(`<h2>Стать автором</h2><p>Для закрытой beta мы используем ручную верификацию: заявка попадает администратору FRAKTUM. Документы на сайте не хранятся.</p><form id="authorVerificationForm" data-operation="${crypto.randomUUID()}"><label>Коротко о себе<textarea name="note" rows="5" placeholder="Что вы пишете, есть ли уже опубликованные тексты или профиль автора" minlength="10" maxlength="6000" required></textarea></label><label>Ссылки на публикации<textarea name="links" rows="2"></textarea></label><button class="primary wide">Отправить заявку</button></form>`);
+  openModal(`<h2>Стать автором</h2><p>Для закрытой beta мы используем ручную верификацию: заявка попадает администратору Фрактум Библиотеки. Документы на сайте не хранятся.</p><form id="authorVerificationForm" data-operation="${crypto.randomUUID()}"><label>Коротко о себе<textarea name="note" rows="5" placeholder="Что вы пишете, есть ли уже опубликованные тексты или профиль автора" minlength="10" maxlength="6000" required></textarea></label><label>Ссылки на публикации<textarea name="links" rows="2"></textarea></label><button class="primary wide">Отправить заявку</button></form>`);
 }
 
 function openWorkDetails(id){
