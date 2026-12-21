@@ -29,13 +29,13 @@ const BUILTIN_MEDIA=[
   {src:'/assets/home/river-remembers.png',name:'Мост у реки'},
   {src:'/assets/home/sidebar-art.png',name:'Горный пейзаж'},
   {src:'/assets/home/quote-card.png',name:'Тёмный пейзаж'},
-  {src:'/assets/home/brand.png',name:'Эмблема FRAKTUM'}
+  {src:'/icons/fraktum-library.svg',name:'Эмблема Фрактум Библиотеки'}
 ];
 
 export function onboarding(){
   return `<main class="onboarding"><section class="onboard-card">
-    <div class="brand-lockup"><img src="/assets/home/brand.png" alt="FRAKTUM"><div><h1>FRAKTUM</h1><p>Литературная платформа для авторов и читателей</p></div></div>
-    <div class="step-badge">v0.20 · Литературная студия</div>
+    <div class="brand-lockup"><img src="/icons/fraktum-library.svg" alt="" width="58" height="58"><div><h1>Фрактум Библиотека</h1><p>Литературная платформа для авторов и читателей</p></div></div>
+    <div class="step-badge">v0.27 · Литературная студия</div>
     <h2>Кем вы хотите пользоваться платформой?</h2>
     <p class="muted">Роль можно изменить позже. Автор получает публикацию произведений, полный Book Studio и аналитику.</p>
     <div class="role-grid">
@@ -46,38 +46,35 @@ export function onboarding(){
 }
 
 export function loginPage(auth={}){
-  const method=auth.method==='phone'?'phone':'email';
   if(auth.pending){
     return `<main class="onboarding"><form class="onboard-card" id="otpVerifyForm" data-mode="login">
       <button type="button" class="text-btn" data-action="cancel-otp">← Назад</button>
-      <span class="eyebrow">Supabase OTP</span><h2>Введите код</h2>
+      <span class="eyebrow">Электронная почта</span><h2>Введите код</h2>
       <p class="muted">Код отправлен на <b>${esc(auth.pending.identifier||'')}</b>.</p>
       <label>Код подтверждения<input class="otp-code" name="token" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required placeholder="123456"></label>
       <button class="primary wide" type="submit">Подтвердить и войти</button>
-      <button class="secondary wide" type="button" data-action="resend-otp">Отправить код ещё раз</button>
+      <button class="secondary wide" type="button" data-action="resend-otp" data-otp-send data-otp-label="Отправить код ещё раз">Отправить код ещё раз</button>
     </form></main>`;
   }
   return `<main class="onboarding"><form class="onboard-card" id="loginOtpRequestForm">
     <button type="button" class="text-btn" data-action="show-signup">← К регистрации</button>
-    <span class="eyebrow">Supabase Auth</span><h2>Вход по коду</h2>
-    <p class="muted">Пароль не нужен. Выберите способ входа, получите одноразовый код и введите его на следующем шаге.</p>
-    <div class="auth-method-tabs"><button type="button" class="${method==='email'?'active':''}" data-action="auth-method" data-method="email">Email</button><button type="button" class="${method==='phone'?'active':''}" data-action="auth-method" data-method="phone">Телефон</button></div>
-    <label>${method==='phone'?'Номер телефона':'Email'}<input name="identifier" ${method==='phone'?'type="tel" inputmode="tel" placeholder="+79991234567"':'type="email" placeholder="you@example.com"'} required></label>
-    <button class="primary wide" type="submit">Отправить код</button>
+    <span class="eyebrow">Электронная почта</span><h2>Вход по коду</h2>
+    <p class="muted">Укажите электронную почту. Мы отправим одноразовый код для входа.</p>
+    <label>Электронная почта<input name="identifier" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+    <button class="primary wide" type="submit" data-otp-send data-otp-label="Отправить код">Отправить код</button>
   </form></main>`;
 }
 
 export function registration(role,auth={}){
   const author=role==='author';
-  const method=auth.method==='phone'?'phone':'email';
   if(auth.pending){
     return `<main class="onboarding"><form class="onboard-card" id="otpVerifyForm" data-mode="register">
       <button type="button" class="text-btn" data-action="cancel-otp">← Назад</button>
-      <span class="eyebrow">Регистрация · ${method==='phone'?'SMS':'Email'} OTP</span><h2>Подтвердите контакт</h2>
+      <span class="eyebrow">Регистрация по почте</span><h2>Подтвердите контакт</h2>
       <p class="muted">Код отправлен на <b>${esc(auth.pending.identifier||'')}</b>. После подтверждения аккаунт будет создан на сервере.</p>
       <label>Код подтверждения<input class="otp-code" name="token" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required placeholder="123456"></label>
       <button class="primary wide" type="submit">Подтвердить регистрацию</button>
-      <button class="secondary wide" type="button" data-action="resend-otp">Отправить код ещё раз</button>
+      <button class="secondary wide" type="button" data-action="resend-otp" data-otp-send data-otp-label="Отправить код ещё раз">Отправить код ещё раз</button>
     </form></main>`;
   }
   return `<main class="onboarding"><form class="onboard-card" id="registrationOtpRequestForm" data-role="${role}">
@@ -85,12 +82,11 @@ export function registration(role,auth={}){
     <h2>${author?'Регистрация автора':'Регистрация читателя'}</h2>
     <div class="form-grid two"><label>Никнейм<input name="nickname" required placeholder="Как вас будут видеть на платформе"></label><label>Username<input name="username" required placeholder="@username"></label></div>
     <div class="form-grid two"><label>Имя<input name="firstName" required placeholder="Ваше имя"></label><label>Фамилия<input name="lastName" required placeholder="Ваша фамилия"></label></div>
-    <div class="auth-method-tabs"><button type="button" class="${method==='email'?'active':''}" data-action="auth-method" data-method="email">Регистрация по email</button><button type="button" class="${method==='phone'?'active':''}" data-action="auth-method" data-method="phone">По телефону</button></div>
-    <label>${method==='phone'?'Номер телефона':'Email'}<input name="identifier" ${method==='phone'?'type="tel" inputmode="tel" placeholder="+79991234567"':'type="email" placeholder="you@example.com"'} required></label>
+    <label>Электронная почта<input name="identifier" type="email" autocomplete="email" placeholder="you@example.com" required></label>
     <fieldset><legend>Что вам интересно читать?</legend>${taxonomyChoices('genres')}</fieldset>
     <fieldset><legend>Что не хотите видеть?</legend>${taxonomyChoices('avoid')}</fieldset>
-    ${author?`<div class="verification-box"><h3>Верификация автора в Closed Beta</h3><p>После подтверждения контакта мы автоматически создадим заявку на ручную проверку. До одобрения аккаунт работает как читатель. Документы FRAKTUM не хранит.</p></div>`:''}
-    <button class="primary wide" type="submit">Отправить код</button>
+    ${author?`<div class="verification-box"><h3>Верификация автора</h3><p>После подтверждения контакта мы автоматически создадим заявку на ручную проверку. До одобрения аккаунт работает как читатель. Документы на платформе не хранятся.</p></div>`:''}
+    <button class="primary wide" type="submit" data-otp-send data-otp-label="Отправить код">Отправить код</button>
   </form></main>`;
 }
 
@@ -162,7 +158,7 @@ function launchChecklist(){
   const done=items.filter(x=>x[1]).length;
   const pct=Math.round(done/items.length*100);
   if(pct===100)return '';
-  return `<section class="card launch-checklist"><div class="row spread"><div><span class="eyebrow">Первый запуск</span><h3>Настройте FRAKTUM под себя</h3></div><b>${pct}%</b></div>${progress(pct)}<div class="checklist-items">${items.map(([label,ok])=>`<span class="${ok?'done':''}">${ok?'✓':'○'} ${esc(label)}</span>`).join('')}</div></section>`;
+  return `<section class="card launch-checklist"><div class="row spread"><div><span class="eyebrow">Первый запуск</span><h3>Настройте Фрактум Библиотеку под себя</h3></div><b>${pct}%</b></div>${progress(pct)}<div class="checklist-items">${items.map(([label,ok])=>`<span class="${ok?'done':''}">${ok?'✓':'○'} ${esc(label)}</span>`).join('')}</div></section>`;
 }
 
 function deployedBuildIdentity(){
@@ -173,8 +169,8 @@ function deployedBuildIdentity(){
 function platformAnnouncements(){
   const packet=state.platformNotice;
   if(!packet)return '';
-  return (packet.maintenance?'<aside class="platform-announcement"><b>Техническое обслуживание FRAKTUM</b><p>Некоторые операции временно приостановлены. Черновики можно сохранять.</p></aside>':'')+
-    (packet.announcements||[]).map(item=>`<aside class="platform-announcement"><small>Официальное объявление FRAKTUM</small>
+  return (packet.maintenance?'<aside class="platform-announcement"><b>Техническое обслуживание платформы</b><p>Некоторые операции временно приостановлены. Черновики можно сохранять.</p></aside>':'')+
+    (packet.announcements||[]).map(item=>`<aside class="platform-announcement"><small>Официальное объявление Фрактум Библиотеки</small>
       <h3>${esc(item.title)}</h3><p>${esc(item.body)}</p></aside>`).join('');
 }
 export function home(){
