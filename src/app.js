@@ -1,3 +1,4 @@
+import {canUseStudio} from './editor/StudioAccess.js';
 import {fetchIssuedIce} from './webrtc-config.js';
 import {mountAdministration} from './administration/AdminWorkspace.js';
 import {mountAssistance} from './administration/Assistance.js';
@@ -551,8 +552,8 @@ function persistStudioWork(work,action='draft'){
   const mutation=action==='draft'&&pending?.ready&&(pending.pages||JSON.stringify(pending.snapshot)===JSON.stringify(snapshot))
     ?pending.mutation:crypto.randomUUID();
   return queueStudioSave(async()=>{
-    if(work.authorId!==state.user?.id||state.user?.role!=='author'||!state.user.verified||!isCloudAuthenticated()){
-      throw new Error('Войдите как верифицированный автор');
+    if(work.authorId!==state.user?.id||!canUseStudio(state.user)||!isCloudAuthenticated()){
+      throw new Error('Для сохранения войдите как верифицированный автор или сотрудник платформы');
     }
     if(action==='draft'&&pending&&work.recovery!==pending)return;
     if(work.saveConflict)throw new Error('Сохраните правки отдельной копией');
@@ -1548,6 +1549,7 @@ function blankStudioWork(type,mode,id=crypto.randomUUID(),title='Без назв
 }
 
 function openNewStudioWork(work){
+  if(!canUseStudio(state.user)){showFeedback('Редактор доступен авторам и сотрудникам платформы');return;}
   update(s=>{
     s.studioWorks.unshift(work);s.ui.selectedStudioWorkId=work.id;s.ui.createDraftType=null;
     s.ui.bookPageIndex=0;s.ui.bookViewMode=false;s.ui.bookSpreadIndex=0;s.ui.canvasSelectedObjectId=null;s.ui.page='create';
@@ -1560,6 +1562,7 @@ function startCreateProject(type,mode){openNewStudioWork(blankStudioWork(type,mo
 let pendingManuscript=null;
 
 function openManuscriptImport(){
+  if(!canUseStudio(state.user)){showFeedback('Редактор доступен авторам и сотрудникам платформы');return;}
   pendingManuscript=null;
   openModal(importFileForm());
 }

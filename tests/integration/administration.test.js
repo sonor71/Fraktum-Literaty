@@ -201,3 +201,31 @@ test('Book Studio saves age ratings on each edition and standalone fragment',asy
     await db.write(owner,'flag.set',{key:'maintenance',enabled:false,reason});
   }
 });
+
+test('Studio staff can write and publish their own books without an author badge; readers and revoked staff cannot',async()=>{
+  const snapshot={creationType:'work',title:'Staff manuscript',documentPages:[],bookPages:[]};
+  const publication={kind:'story',title:'Staff manuscript',plainText:'Published text',content:{}};
+  const save=(actor,id,revision=0,action='draft')=>db.acting(actor,sql=>sql.query(
+    'select public.lit_save_studio_draft($1,$2,$3,$4,$5,$6) as result',
+    [id,revision,uid(),snapshot,action,publication]));
+  const ownerDraft=uid(),moderatorDraft=uid();
+  await assert.rejects(save(reader,uid()),denied);
+  await save(author,uid());
+  await save(owner,ownerDraft);
+  await save(colleague,uid());
+  await save(moderator,moderatorDraft);
+  await assert.rejects(save(moderator,ownerDraft,1),denied);
+  assert.equal((await db.acting(moderator,sql=>sql.query(
+    'select id from public.lit_studio_drafts where id=$1',[ownerDraft]))).rows.length,0);
+  await db.acting(owner,sql=>sql.query('select public.lit_create_studio_checkpoint($1,$2,$3,$4,$5)',
+    [ownerDraft,1,uid(),'Staff checkpoint','']));
+  await save(owner,ownerDraft,1,'published');
+  assert.equal((await db.acting(owner,sql=>sql.query('select author_verified,account_role from public.lit_profiles where id=$1',[owner]))).rows[0].author_verified,false);
+  await db.write(owner,'staff.assign',{id:reader,role:'analyst',reason});
+  await save(reader,uid());
+  await db.write(owner,'staff.remove',{id:reader,reason});
+  await assert.rejects(save(reader,uid()),denied);
+  await db.admin(sql=>sql.query('update auth.sessions set not_after=now()-interval \'1 minute\' where id=$1',[sessions.get(moderator)]));
+  try{await assert.rejects(save(moderator,moderatorDraft,1),denied);}
+  finally{await db.admin(sql=>sql.query('update auth.sessions set not_after=null where id=$1',[sessions.get(moderator)]));}
+});

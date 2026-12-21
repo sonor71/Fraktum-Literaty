@@ -39,3 +39,7 @@ The canonical in-repository history currently starts at the additive v0.19 bound
 - `20261201135354_administration_workflows.sql` — дела, апелляции, верификация, поддержка, объявления и административный API.
 
 [Порядок применения на стенде](../../ADMINISTRATION_BOOTSTRAP.md)
+
+### Studio access for staff
+
+- `20261221144000_studio_staff_access.sql` — Book Studio access for verified authors and active platform staff; apply after administration workflows. No verification badges or draft ownership are changed.

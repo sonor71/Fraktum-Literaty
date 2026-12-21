@@ -15,10 +15,20 @@ test('completed library books from another author expose reading instead of edit
 });
 
 test('authors retain editor and analytics controls for their own works',()=>{
-  state.user={id:'author',name:'Author',username:'author',role:'author',xp:0,reputation:0};
+  state.user={id:'author',name:'Author',username:'author',role:'author',verified:true,xp:0,reputation:0};
   state.ui.profileTab='writing';
   state.studioWorks=[{id:'own-work',authorId:'author',title:'Draft',version:'1',writingStatus:'draft'}];
   const html=profileView();
   assert.match(html,/data-action="studio-select" data-id="own-work"/);
   assert.match(html,/data-action="analytics" data-id="own-work"/);
+});
+
+test('staff see their projects without receiving the public verified-author badge',()=>{
+  state.user={id:'staff',name:'Staff',username:'staff',role:'reader',verified:false,isAdmin:true,xp:0,reputation:0};
+  state.ui.profileTab='writing';
+  state.studioWorks=[{id:'staff-work',authorId:'staff',title:'Draft',version:'1',writingStatus:'draft'}];
+  const html=profileView();
+  assert.match(html,/data-action="studio-select" data-id="staff-work"/);
+  assert.match(html,/data-tab="writing"/);
+  assert.doesNotMatch(html,/aria-label="Верифицированный автор"/);
 });
