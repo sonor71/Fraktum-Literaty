@@ -6,6 +6,7 @@
 !src/**
 !public/**
 !scripts/runtime-config.mjs
+!scripts/legal-publication.mjs
 !scripts/studio-bundle.mjs
 !server/**
 !infra/self-host/nginx/**
