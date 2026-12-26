@@ -86,6 +86,6 @@ node scripts/benchmark-book-studio.mjs
 - [Отчёт о тестировании и замерах](BOOK_STUDIO_TEST_REPORT.md)
 - [Релизный аудит](RELEASE_AUDIT.md)
 
-## Монетизация v0.28
+## Монетизация и Premium
 
-[Размещения, тестовый Premium и подключение платёжного провайдера](MONETIZATION-v0.28.md) · [Изменения v0.28](CHANGELOG-v0.28.md)
+[Размещения и Premium](MONETIZATION-v0.28.md) · [Настройка ЮKassa и Billing Worker](YOOKASSA-INTEGRATION.md) · [Изменения v0.28.1](CHANGELOG-v0.28.1.md)

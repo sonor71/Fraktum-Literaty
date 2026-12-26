@@ -7,7 +7,7 @@ import {VoiceStore} from './VoiceStore.js';
 import {livekitMedia,VoiceService} from './VoiceService.js';
 import {communicationHandler} from './http.js';
 import {createTurnIssuer} from './turn.js';
-import {billingHandler} from '../monetization/BillingBridge.js';
+import {yooKassaBilling,yooKassaClient,yooKassaHandler} from '../monetization/YooKassa.js';
 
 const env=loadEnvironment(process.cwd());
 for(const key of ['VOICE_DATABASE_URL','VITE_SUPABASE_URL','VITE_SUPABASE_PUBLISHABLE_KEY',
@@ -30,10 +30,27 @@ const voiceHandler=communicationHandler({voice,authenticate,origin,report,issueT
 const botPool=env.BOT_DATABASE_URL?new pg.Pool({connectionString:env.BOT_DATABASE_URL,max:8,
   connectionTimeoutMillis:5000,statement_timeout:5000}):null;
 const bots=botPool?botApi(botDatabase(botPool)):null;
-const billingPool=env.BILLING_DATABASE_URL?new pg.Pool({connectionString:env.BILLING_DATABASE_URL,max:4,
+const billingMode=(env.BILLING_MODE||'off').toLowerCase();
+if(!['off','test','live'].includes(billingMode))throw new Error('Invalid BILLING_MODE');
+const billingEnabled=billingMode==='test'&&env.BILLING_TEST_ALLOWED==='true'||
+  billingMode==='live'&&env.BILLING_LIVE_APPROVED==='true'&&env.YOOKASSA_RECEIPTS_CONFIRMED==='true';
+const billingPool=billingEnabled&&env.BILLING_DATABASE_URL?new pg.Pool({connectionString:env.BILLING_DATABASE_URL,max:4,
   connectionTimeoutMillis:5000,statement_timeout:5000}):null;
-const billing=billingPool?billingHandler({pool:billingPool,authenticate,origin,adapterUrl:env.BILLING_ADAPTER_URL,
-  adapterKey:env.BILLING_ADAPTER_KEY,checkoutOrigin:env.BILLING_CHECKOUT_ORIGIN,webhookSecret:env.BILLING_WEBHOOK_SECRET}):null;
+const returnUrl=env.YOOKASSA_RETURN_URL||origin+'/#/premium';
+if(billingPool&&new URL(returnUrl).origin!==origin)throw new Error('YooKassa return URL must use the site origin');
+const shopPrefix=billingMode==='test'?'YOOKASSA_TEST_':'YOOKASSA_LIVE_';
+const recurring=env.BILLING_RECURRING==='true';
+const billing=billingPool?yooKassaBilling({pool:billingPool,mode:billingMode,recurring,
+  client:yooKassaClient({shop:env[shopPrefix+'SHOP_ID'],secret:env[shopPrefix+'SECRET_KEY'],returnUrl})}):null;
+const billingHttp=billing?yooKassaHandler({billing,authenticate,origin}):null;
+let billingRun=null;
+function tickBilling(){
+  if(!billing||billingRun)return;
+  billingRun=billing.tick().catch(error=>console.error('Billing worker:',error.code||error.name)).finally(()=>{billingRun=null;});
+}
+const workerInterval=Math.max(15,Math.min(60,Number(env.BILLING_WORKER_INTERVAL_SECONDS)||30));
+const billingTimer=billing&&setInterval(tickBilling,workerInterval*1000).unref();
+tickBilling();
 const server=http.createServer({requestTimeout:12000},(request,response)=>{
   if(request.method==='GET'&&request.url==='/healthz'){
     response.setHeader('Cache-Control','no-store');
@@ -42,7 +59,7 @@ const server=http.createServer({requestTimeout:12000},(request,response)=>{
     return;
   }
   if(['/v1/billing/checkout','/v1/billing/webhook'].includes(request.url)){
-    if(billing)void billing(request,response);else response.writeHead(404).end();
+    if(billingHttp)void billingHttp(request,response);else response.writeHead(404).end();
     return;
   }
   const operation=request.url?.match(/^[/]v1[/]bots[/]([a-z]+)$/)?.[1];
@@ -64,8 +81,8 @@ const pruneTimer=botPool&&setInterval(()=>{
 },60000).unref();
 server.listen(Number(env.COMMUNICATION_PORT||8091),env.COMMUNICATION_BIND||'127.0.0.1',()=>console.log('Literary communication service started'));
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{
-  clearInterval(timer);clearInterval(pruneTimer);
+  clearInterval(timer);clearInterval(pruneTimer);clearInterval(billingTimer);
   for(const client of gateway?.clients||[])client.close(1012,'Server restarting');
   gateway?.close();
-  server.close(()=>{void pool.end();void botPool?.end();void billingPool?.end();});
+  server.close(()=>{void pool.end();void botPool?.end();void Promise.resolve(billingRun).then(()=>billingPool?.end());});
 });

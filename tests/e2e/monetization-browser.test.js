@@ -4,19 +4,28 @@ import {readFile} from 'node:fs/promises';
 import {BACKEND_ORIGIN,createBackendFixture,createBrowserHarness,USER_ID} from './browser-harness.js';
 
 let harness;
-test.before(async()=>{harness=await createBrowserHarness();});
+test.before(async()=>{harness=await createBrowserHarness({environment:{VITE_COMMUNICATION_URL:BACKEND_ORIGIN}});});
 test.after(async()=>harness?.close());
 
-test('ads stay outside Studio and disappear after a test payment',async t=>{
+test('ads stay outside Studio; verified test payments never grant paid access',async t=>{
   const fixture=createBackendFixture();
   const imagePath=USER_ID+'/2b119e19-fe69-460b-b8a4-c86c965d6b73.png';
-  fixture.premium={active:false,price:199,checkout_mode:'test',payments:[]};
+  fixture.premium={active:false,checkout_mode:'test',payments:[],recurring_ready:true,
+    terms:{version:'sandbox-1',body:'Условия тестового магазина'}};
   fixture.ads=['left','home-recommendations','home-progress'].map((placement,index)=>({
     id:'c'+index,title:'Литературный фестиваль',advertiser:'Организатор',destination:'https://example.test/books',
     image_path:imagePath,placement
   }));
   fixture.objects.set('lit-ad-banners/'+imagePath,await readFile('public/icons/icon-192.png'));
-  const {page,errors}=await harness.scenario(t,{viewport:{width:2560,height:1000},fixture});
+  const {page,context,errors}=await harness.scenario(t,{viewport:{width:2560,height:1000},fixture});
+  let checkout;
+  await context.route(BACKEND_ORIGIN+'/v1/billing/checkout',async route=>{
+    const headers={'access-control-allow-origin':'*','access-control-allow-methods':'POST,OPTIONS','access-control-allow-headers':'*'};
+    if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+    checkout=route.request().postDataJSON();
+    fixture.premium.payments.push({id:checkout.order,plan:checkout.plan,mode:'test',amount:139900,status:'paid'});
+    return route.fulfill({json:{status:'succeeded'},headers});
+  });
   await page.locator('.ad-placement-left img').waitFor();
   await page.locator('.ad-placement-home-progress img').waitFor();
   assert.equal(await page.locator('.ad-placement').count(),3);
@@ -33,19 +42,21 @@ test('ads stay outside Studio and disappear after a test payment',async t=>{
 
   await page.locator('.menu-toggle').click();
   await page.locator('[data-action=navigate][data-page=premium]').click();
-  await page.getByRole('button',{name:'Оформить в тестовом режиме'}).click();
-  await page.getByRole('button',{name:'Отменить тестовую оплату'}).click();
-  await page.getByRole('button',{name:'Оформить в тестовом режиме'}).click();
-  await page.getByRole('button',{name:'Подтвердить тестовую оплату'}).click();
-  await page.getByText('Premium активен',{exact:true}).waitFor();
-  let requests=0;
-  page.on('request',request=>{if(request.url().includes('/lit-ad-banners/'))requests++;});
-  const slots=page.waitForResponse(response=>response.url()===BACKEND_ORIGIN+'/rest/v1/rpc/lit_ad_slots');
-  await page.locator('.menu-toggle').click();
-  await page.locator('[data-action=navigate][data-page=home]').click();
-  await slots;
-  assert.equal(await page.locator('.ad-placement').count(),0);
-  assert.equal(requests,0);
+  await page.getByRole('heading',{name:'На два года'}).waitFor();
+  assert.equal(await page.locator('.premium-plan').count(),4);
+  await page.getByText('Экономия 48%',{exact:true}).waitFor();
+  for(const viewport of [{width:768,height:900},{width:390,height:844}]){
+    await page.setViewportSize(viewport);
+    assert.ok(await page.locator('.premium-plan').last().evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth));
+  }
+  await page.locator('[data-plan=annual]').click();
+  assert.equal(await page.locator('.premium-confirm [name=recurring]').isChecked(),false);
+  await page.locator('.premium-confirm [name=terms]').check();
+  await page.getByRole('button',{name:'Перейти к оплате'}).click();
+  await page.getByText(/Оплачен.*тестовый/).waitFor();
+  await page.getByText('Premium неактивен',{exact:true}).waitFor();
+  assert.deepEqual(checkout,{order:checkout.order,plan:'annual',version:1,terms:'sandbox-1',recurring:false});
+  assert.equal(Object.hasOwn(checkout,'amount'),false);
   assert.deepEqual(errors,[]);
   assert.deepEqual(fixture.failures,[]);
 });
@@ -80,6 +91,22 @@ test('authorized staff upload and save an advertising campaign',async t=>{
   await page.getByRole('heading',{name:'Фестиваль'}).waitFor();
   assert.ok(fixture.objects.has('lit-ad-banners/'+fixture.campaigns[0].image_path));
   assert.deepEqual(fixture.campaigns[0].placements,['left']);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(fixture.failures,[]);
+});
+
+
+test('authorized staff publish a versioned tariff price',async t=>{
+  const fixture=createBackendFixture();
+  fixture.monetizationAdmin=true;
+  const {page,errors}=await harness.scenario(t,{fixture,path:'/#/admin'});
+  await page.getByRole('button',{name:'Оплата и тарифы'}).click();
+  const form=page.locator('[data-billing=price]');
+  await form.locator('[name=amount]').fill('21900');
+  await form.getByRole('button',{name:'Сохранить тариф'}).click();
+  await page.getByText('Изменения сохранены.').waitFor();
+  assert.equal(fixture.billingPlans[0].version,2);
+  assert.equal(fixture.billingPlans[0].amount,21900);
   assert.deepEqual(errors,[]);
   assert.deepEqual(fixture.failures,[]);
 });
