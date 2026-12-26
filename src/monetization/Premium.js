@@ -31,13 +31,15 @@ export function mountPremium(root,onChange){
   const endpoint=globalThis.__FRAKTUM_CONFIG__?.VITE_COMMUNICATION_URL?.replace(/\/$/,'');
   const status=root.querySelector('[data-premium-status]');
   const content=root.querySelector('[data-premium-content]');
-  const canCheckout=()=>Boolean(endpoint&&data.checkout_mode!=='off');
+  const publicTerms=globalThis.__FRAKTUM_CONFIG__?.legal?.documents?.['subscription-terms'];
+  const canCheckout=()=>Boolean(endpoint&&(data.checkout_mode==='test'||
+    data.checkout_mode==='live'&&publicTerms?.version===data.terms?.version));
   function show(next){
     if(closed)return;
     data=next;
     const r=data.recurring;
     const live=data.checkout_mode==='live';
-    const canSwitch=r.saved&&data.recurring_ready&&new Date(r.paid_until)>new Date();
+    const canSwitch=canCheckout()&&r.saved&&data.recurring_ready&&new Date(r.paid_until)>new Date();
     const pending=data.payments.find(p=>p.resumable&&p.mode===data.checkout_mode);
     content.innerHTML=`<section class="card premium-card"><h2>Подписка</h2>
       <dl><dt>Статус</dt><dd>${data.active?'Premium активен':'Premium неактивен'}</dd>
@@ -73,6 +75,9 @@ export function mountPremium(root,onChange){
     box.innerHTML=`<form class="card premium-confirm"><h3>${change?'Условия следующего продления':'Подтверждение покупки'}</h3>
       <p>${esc(money(plan.amount))} за ${esc(duration[plan.months])}.${change?' Уже оплаченный период сохраняется.':''}</p>
       ${change?`<p>Следующее списание ${esc(displayDate(data.recurring.paid_until))}.</p>`:''}
+      <p>${change?'Условия автоматического продления меняются со следующего списания.':'Автопродление включается только с отдельного согласия.'}
+        Отключить его можно в разделе Premium кнопкой «Отключить автопродление» или «Отвязать способ оплаты».</p>
+      ${data.checkout_mode==='live'?'<p><a href="/offer" target="_blank" rel="noopener">Публичная оферта</a> · <a href="/subscription-terms" target="_blank" rel="noopener">Условия подписки и возврата</a></p>':''}
       <label><input type="checkbox" name="terms" required> Я принимаю условия оплаты и подписки.</label>
       ${data.recurring_ready?`<label><input type="checkbox" name="recurring" ${change?'required':''}>
         Я согласен на автоматическое списание ${esc(money(plan.amount))} каждые ${esc(duration[plan.months])}.</label>`:''}

@@ -9,7 +9,7 @@ test('YooKassa orders, recurring agreements, refunds and ACL run through the mig
   const db=await administrationDatabase();
   t.after(()=>db.close());
   await db.admin(async sql=>{
-    for(const name of ['20261226153000_monetization','20261226153200_yookassa'])await sql.exec(await migration(name));
+    for(const name of ['20261226153000_monetization','20261226153200_yookassa','20261226153300_billing_legal_publication'])await sql.exec(await migration(name));
   });
   await db.boot(owner);
   const as=(actor,sql,params=[])=>db.acting(actor,async connection=>(await connection.query(sql,params)).rows[0].result);
@@ -53,7 +53,7 @@ test('YooKassa orders, recurring agreements, refunds and ACL run through the mig
     if(path.includes('/refunds/'))return Response.json(refunds.get(id));
     return Response.json(payments.get(id));
   }});
-  const billing=mode=>yooKassaBilling({pool,client,mode,recurring:true});
+  const billing=mode=>yooKassaBilling({pool,client,mode,recurring:true,legalVersion:mode==='live'?'live-1':null});
   assert.deepEqual((await user(reader)).plans.map(p=>[p.id,p.months,p.amount]),
     [['monthly',1,19900],['semiannual',6,79900],['annual',12,139900],['biennial',24,249900]]);
   await assert.rejects(dashboard(reader),{code:'42501'});
@@ -143,7 +143,12 @@ test('YooKassa orders, recurring agreements, refunds and ACL run through the mig
   const live=billing('live');
   await assert.rejects(live.checkout(reader,order('monthly',1,false,'live-1')),{code:'42501'});
   await dashboard(owner,'terms',{version:'live-1',body:'Approved test fixture terms'});
+  await yooKassaBilling({pool,client,mode:'live',legalVersion:'different'}).tick();
+  assert.equal((await dashboard(owner)).worker_error,'approved_terms');
+  assert.equal((await user(reader)).checkout_mode,'off');
   await live.tick();
+  await assert.rejects(live.checkout(reader,order('monthly',1,false,'unapproved')),{code:'approved_terms'});
+  await assert.rejects(yooKassaBilling({pool,client,mode:'live'}).checkout(reader,order()),{code:'approved_terms'});
   const original=order('monthly',1,true,'live-1');
   uncertain=true;
   await assert.rejects(live.checkout(reader,original),/connection lost/);

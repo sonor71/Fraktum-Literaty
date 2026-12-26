@@ -1,3 +1,4 @@
+import {legalFooter} from './legal/routes.js';
 import {mountPremium} from './monetization/Premium.js';
 import {fetchIssuedIce} from './webrtc-config.js';
 import {mountAdministration} from './administration/AdminWorkspace.js';
@@ -223,7 +224,7 @@ function render(){
   pendingCompositions.clear();
   activeTextEditor=null;
   if(!authReady){detachAdministration();detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к Фрактум Библиотеке…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
-  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachAdministration();detachCommunity();detachCollaboration();workImages.setActor(null);const auth={pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
+  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachAdministration();detachCommunity();detachCollaboration();workImages.setActor(null);const auth={pending:otpPending,fromApp:false}; app.innerHTML=(loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()))+legalFooter(); attachSpecial(); return; }
   const map={home:pages.home,premium:pages.premiumPage,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,developers:pages.developerPortal,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,assistance:pages.assistancePage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();

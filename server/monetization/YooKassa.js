@@ -80,10 +80,11 @@ export function yooKassaClient({shop,secret,returnUrl,fetcher=fetch}){
   };
 }
 
-export function yooKassaBilling({pool,client,mode,recurring}){
+export function yooKassaBilling({pool,client,mode,recurring,legalVersion}){
   const rpc=async(name,args)=>(await pool.query(
     'select lit_private.yk_'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+') result',args)).rows[0].result;
   const order=id=>rpc('order',[id,mode]);
+  const runtime=(ready,error)=>rpc('release_runtime',[mode,ready,ready&&recurring,error,legalVersion??null]);
   let shopVerifiedUntil=0;
   async function checkShop(){
     if(shopVerifiedUntil>Date.now())return;
@@ -147,6 +148,9 @@ export function yooKassaBilling({pool,client,mode,recurring}){
   }
   return {
     async checkout(user,data){
+      if(mode==='live'&&(!legalVersion||data.resume!==true&&data.terms!==legalVersion)){
+        throw new BillingError('approved_terms',409);
+      }
       const id=data.resume===true?await rpc('resume',[user,data.order,mode]):
         await rpc('checkout',[user,data.order,data.plan,data.version,data.terms,data.recurring,mode]);
       if(!id)throw new BillingError('order',404);
@@ -175,10 +179,10 @@ export function yooKassaBilling({pool,client,mode,recurring}){
     async tick(){
       try{await checkShop();}
       catch(issue){
-        await rpc('runtime',[mode,false,false,issue instanceof BillingError?issue.code:'provider_connection']);
+        await runtime(false,issue instanceof BillingError?issue.code:'provider_connection');
         return;
       }
-      if(!await rpc('runtime',[mode,true,recurring,null]))return;
+      if(!await runtime(true,null))return;
       let error=null;
       for(const id of await rpc('queue',[mode])){
         try{if(!await reconcile(id,{dispatch:true,refunds:true}))await rpc('touch',[id,mode]);}
@@ -188,7 +192,7 @@ export function yooKassaBilling({pool,client,mode,recurring}){
         }
       }
       await rpc('notices',[mode]);
-      if(error)await rpc('runtime',[mode,true,recurring,error]);
+      if(error)await runtime(true,error);
     }
   };
 }

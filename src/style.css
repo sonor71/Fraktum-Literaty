@@ -1046,3 +1046,16 @@ button[aria-busy="true"]::after{content:' …'}
 .premium-confirm label{display:block}
 .premium-confirm input{width:auto}
 .premium-terms p{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.legal-footer{margin:0 auto;width:min(100%,1500px);padding:18px clamp(16px,4vw,36px);border-top:1px solid var(--line);font-size:.875rem}
+.legal-footer nav{display:flex;flex-wrap:wrap;gap:12px 20px}
+.legal-footer a,.legal-header a,.legal-page a,.premium-confirm a{color:var(--gold);text-underline-offset:.2em}
+.legal-footer a[aria-current="page"]{color:var(--text)}
+.legal-layout{max-width:860px;margin:auto;padding:clamp(16px,6vw,48px)}
+.legal-header{margin-bottom:20px;font-weight:700}
+.legal-page{margin-bottom:24px;padding:clamp(16px,4vw,32px);overflow-wrap:anywhere;line-height:1.55}
+.legal-page h1{margin-top:0;font-size:clamp(1.55rem,4vw,2.1rem)}
+.legal-requisites div{padding:10px 0;border-bottom:1px solid var(--line)}
+.legal-requisites dt{color:var(--muted)}
+.legal-requisites dd{margin:3px 0 0}
+.legal-text{white-space:pre-wrap}

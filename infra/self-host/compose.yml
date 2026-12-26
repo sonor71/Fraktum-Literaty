@@ -194,6 +194,8 @@ services:
     image: ${SERVICES_IMAGE:?}
     command: [node, server/communication/main.mjs]
     init: true
+    volumes:
+      - ${DEPLOY_DIR:?}/legal:/run/literary/legal:ro
     environment:
       VOICE_DATABASE_URL: postgres://literary_voice:${VOICE_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
       BOT_DATABASE_URL: postgres://literary_bot:${BOT_DB_PASSWORD:?}@db:5432/${LIT_DB_NAME:-postgres}
@@ -209,6 +211,7 @@ services:
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?}
       TURN_PUBLIC_URLS: ${TURN_PUBLIC_URLS:-}
       BILLING_DATABASE_URL: ${BILLING_DATABASE_URL:-}
+      LIT_PUBLIC_LEGAL_FILE: /run/literary/legal/publication.json
       BILLING_MODE: ${BILLING_MODE:-off}
       BILLING_TEST_ALLOWED: ${BILLING_TEST_ALLOWED:-false}
       BILLING_LIVE_APPROVED: ${BILLING_LIVE_APPROVED:-false}

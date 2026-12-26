@@ -89,3 +89,5 @@ node scripts/benchmark-book-studio.mjs
 ## Монетизация и Premium
 
 [Размещения и Premium](MONETIZATION-v0.28.md) · [Настройка ЮKassa и Billing Worker](YOOKASSA-INTEGRATION.md) · [Изменения v0.28.1](CHANGELOG-v0.28.1.md)
+
+[Публичные реквизиты, юридические документы и готовность к подключению ЮKassa](LEGAL-PUBLICATION.md) · [Изменения v0.28.2](CHANGELOG-v0.28.2.md)

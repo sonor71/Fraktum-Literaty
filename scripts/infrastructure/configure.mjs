@@ -1,6 +1,7 @@
 import {createHmac,randomBytes} from 'node:crypto';
 import {mkdir,readFile,writeFile,rename,stat,chmod} from 'node:fs/promises';
 import {isIP} from 'node:net';
+import {existsSync} from 'node:fs';
 import {basename,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {createRuntimeConfig,parseEnvFile,serializeRuntimeConfig} from '../runtime-config.mjs';
@@ -78,8 +79,12 @@ Object.assign(env,{DEPLOY_DIR:deploy,SITE_URL:site.origin,LIVEKIT_PUBLIC_URL:rtc
 const ports=['LOCAL_WEB_PORT','LOCAL_RTC_PORT','LOCAL_MAIL_PORT'].map(k=>Number(env[k]));
 if(!production&&(ports.some(p=>!Number.isInteger(p)||p<1024||p>65535)||new Set(ports).size!==3))throw new Error('Choose three distinct staging ports above 1023');
 const collab=production?`wss://${site.host}`:`ws://${site.host}`;
+const legalDir=deploy+'/legal';
+await mkdir(legalDir,{mode:0o755,recursive:true});
+const legalFile=legalDir+'/publication.json';
 const runtime=createRuntimeConfig({VITE_SUPABASE_URL:site.origin,VITE_SUPABASE_PUBLISHABLE_KEY:env.ANON_KEY,
-  VITE_COLLABORATION_URL:collab,VITE_COMMUNICATION_URL:site.origin,VITE_RTC_INDEPENDENT:'true'});
+  VITE_COLLABORATION_URL:collab,VITE_COMMUNICATION_URL:site.origin,VITE_RTC_INDEPENDENT:'true',
+  LIT_PUBLIC_LEGAL_FILE:existsSync(legalFile)?legalFile:''});
 await put(deploy+'/public/runtime-config.js',serializeRuntimeConfig(runtime),0o644);
 const rtcConfig=production?`  node_ip: ${args.ip}\n`:'  node_ip: 127.0.0.1\n';
 await put(deploy+'/livekit.yaml',`port: 7880\nbind_addresses: ["0.0.0.0"]\nrtc:\n  tcp_port: 7881\n  udp_port: 7882\n  use_external_ip: false\n${rtcConfig}room:\n  max_participants: 10\nlogging:\n  level: warn\nkeys:\n  ${env.LIVEKIT_API_KEY}: ${env.LIVEKIT_API_SECRET}\n`,0o644);

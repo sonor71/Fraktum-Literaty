@@ -1,6 +1,7 @@
 import http from 'node:http';
 import pg from 'pg';
 import {loadEnvironment} from '../../scripts/runtime-config.mjs';
+import {approvedCheckoutVersion,loadLegalPublication} from '../../scripts/legal-publication.mjs';
 import {supabaseAuthenticator} from '../collaboration/auth.js';
 import {botApi,botDatabase} from './BotGateway.js';
 import {VoiceStore} from './VoiceStore.js';
@@ -32,15 +33,20 @@ const botPool=env.BOT_DATABASE_URL?new pg.Pool({connectionString:env.BOT_DATABAS
 const bots=botPool?botApi(botDatabase(botPool)):null;
 const billingMode=(env.BILLING_MODE||'off').toLowerCase();
 if(!['off','test','live'].includes(billingMode))throw new Error('Invalid BILLING_MODE');
+let legalVersion=null;
+if(billingMode==='live'){
+  try{legalVersion=approvedCheckoutVersion(loadLegalPublication(env.LIT_PUBLIC_LEGAL_FILE));}
+  catch{console.error('Billing: approved legal configuration unavailable');}
+}
 const billingEnabled=billingMode==='test'&&env.BILLING_TEST_ALLOWED==='true'||
-  billingMode==='live'&&env.BILLING_LIVE_APPROVED==='true'&&env.YOOKASSA_RECEIPTS_CONFIRMED==='true';
+  billingMode==='live'&&legalVersion&&env.BILLING_LIVE_APPROVED==='true'&&env.YOOKASSA_RECEIPTS_CONFIRMED==='true';
 const billingPool=billingEnabled&&env.BILLING_DATABASE_URL?new pg.Pool({connectionString:env.BILLING_DATABASE_URL,max:4,
   connectionTimeoutMillis:5000,statement_timeout:5000}):null;
 const returnUrl=env.YOOKASSA_RETURN_URL||origin+'/#/premium';
 if(billingPool&&new URL(returnUrl).origin!==origin)throw new Error('YooKassa return URL must use the site origin');
 const shopPrefix=billingMode==='test'?'YOOKASSA_TEST_':'YOOKASSA_LIVE_';
 const recurring=env.BILLING_RECURRING==='true';
-const billing=billingPool?yooKassaBilling({pool:billingPool,mode:billingMode,recurring,
+const billing=billingPool?yooKassaBilling({pool:billingPool,mode:billingMode,recurring,legalVersion,
   client:yooKassaClient({shop:env[shopPrefix+'SHOP_ID'],secret:env[shopPrefix+'SECRET_KEY'],returnUrl})}):null;
 const billingHttp=billing?yooKassaHandler({billing,authenticate,origin}):null;
 let billingRun=null;

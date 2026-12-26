@@ -25,5 +25,6 @@ RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
     npm ci --omit=dev --no-audit --no-fund
 COPY --chown=node:node server/ server/
-COPY --chown=node:node scripts/runtime-config.mjs scripts/
+COPY --chown=node:node scripts/runtime-config.mjs scripts/legal-publication.mjs scripts/
+COPY --chown=node:node src/legal/routes.js src/legal/
 USER node
