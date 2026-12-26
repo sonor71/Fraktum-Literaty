@@ -69,7 +69,7 @@ test('async auth failure shows feedback, disables the pressed control and preser
   const pending=new Promise(resolve=>{completeRequest=resolve;});
   await context.route(`${BACKEND_ORIGIN}/auth/v1/otp`,async route=>{
     await pending;
-    await route.fulfill({status:429,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({message:'OTP rate limit regression'})});
+    await route.fulfill({status:503,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({message:'OTP service temporarily unavailable'})});
   });
   await page.locator('[data-action="show-login"]').click();
   const identifier=page.locator('#loginOtpRequestForm [name="identifier"]');
@@ -80,12 +80,12 @@ test('async auth failure shows feedback, disables the pressed control and preser
   assert.equal(await submit.isDisabled(),true);
   completeRequest();
   await page.waitForSelector('#operationFeedback');
-  assert.match(await page.locator('#operationFeedback').innerText(),/OTP rate limit regression/);
+  assert.match(await page.locator('#operationFeedback').innerText(),/OTP service temporarily unavailable/);
   assert.equal(await identifier.inputValue(),'keep-this@example.test');
   await page.waitForFunction(()=>!document.querySelector('#loginOtpRequestForm button[type="submit"]').disabled);
   assert.equal(await submit.getAttribute('aria-busy'),null);
   assert.deepEqual(scenario.fixture.failures,[]);
-  assert.ok(scenario.errors.every(error=>error.includes('429')),'only the deliberately injected HTTP error is expected');
+  assert.ok(scenario.errors.every(error=>error.includes('503')),'only the deliberately injected HTTP error is expected');
 });
 
 test('share copies a canonical permalink and that URL reloads the requested cloud post',async t=>{
@@ -175,11 +175,15 @@ test('manifest and icon responses have the advertised browser MIME and dimension
   const manifest=await page.request.get(`${harness.baseURL}/manifest.webmanifest`);
   assert.match(manifest.headers()['content-type'],/application\/manifest\+json/);
   for(const icon of (await manifest.json()).icons){
+    const response=await page.request.get(harness.baseURL+icon.src);
+    assert.ok(response.ok());
+    assert.match(response.headers()['content-type'],icon.type==='image/svg+xml'?/image\/svg\+xml/:/image\/png/);
     const dimensions=await page.evaluate(async src=>{
       const image=new Image();image.src=src;await image.decode();
       return `${image.naturalWidth}x${image.naturalHeight}`;
     },icon.src);
-    assert.equal(dimensions,icon.sizes);
+    if(icon.sizes==='any'){const [width,height]=dimensions.split('x').map(Number);assert.ok(width>0);assert.equal(width,height);}
+    else assert.equal(dimensions,icon.sizes);
   }
   assertClean(scenario);
 });

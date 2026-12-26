@@ -18,6 +18,17 @@ jobs:
       - run: npm run typecheck
       - run: npm run test
       - run: npm run test:integration
+      - name: Monetization contracts on PostgreSQL
+        run: |
+          docker run --rm -d --name literary-billing-test -p 127.0.0.1:55447:5432 \
+            -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=literary_communities_test postgres:17-alpine
+          trap 'docker stop literary-billing-test' EXIT
+          for attempt in {1..30}; do
+            if docker exec literary-billing-test pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          LIT_COMMUNITY_TEST_DATABASE_URL=postgresql://postgres:fixture@127.0.0.1:55447/literary_communities_test \
+            node --test tests/integration/monetization.test.js
       - run: npm run build
         env:
           VITE_SUPABASE_URL: https://ci-placeholder.supabase.co

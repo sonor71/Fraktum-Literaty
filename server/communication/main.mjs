@@ -7,6 +7,7 @@ import {VoiceStore} from './VoiceStore.js';
 import {livekitMedia,VoiceService} from './VoiceService.js';
 import {communicationHandler} from './http.js';
 import {createTurnIssuer} from './turn.js';
+import {billingHandler} from '../monetization/BillingBridge.js';
 
 const env=loadEnvironment(process.cwd());
 for(const key of ['VOICE_DATABASE_URL','VITE_SUPABASE_URL','VITE_SUPABASE_PUBLISHABLE_KEY',
@@ -29,11 +30,19 @@ const voiceHandler=communicationHandler({voice,authenticate,origin,report,issueT
 const botPool=env.BOT_DATABASE_URL?new pg.Pool({connectionString:env.BOT_DATABASE_URL,max:8,
   connectionTimeoutMillis:5000,statement_timeout:5000}):null;
 const bots=botPool?botApi(botDatabase(botPool)):null;
+const billingPool=env.BILLING_DATABASE_URL?new pg.Pool({connectionString:env.BILLING_DATABASE_URL,max:4,
+  connectionTimeoutMillis:5000,statement_timeout:5000}):null;
+const billing=billingPool?billingHandler({pool:billingPool,authenticate,origin,adapterUrl:env.BILLING_ADAPTER_URL,
+  adapterKey:env.BILLING_ADAPTER_KEY,checkoutOrigin:env.BILLING_CHECKOUT_ORIGIN,webhookSecret:env.BILLING_WEBHOOK_SECRET}):null;
 const server=http.createServer({requestTimeout:12000},(request,response)=>{
   if(request.method==='GET'&&request.url==='/healthz'){
     response.setHeader('Cache-Control','no-store');
     void Promise.all([pool.query('select 1'),botPool?.query('select 1')]).then(
       ()=>response.writeHead(200).end('ok'),()=>response.writeHead(503).end());
+    return;
+  }
+  if(['/v1/billing/checkout','/v1/billing/webhook'].includes(request.url)){
+    if(billing)void billing(request,response);else response.writeHead(404).end();
     return;
   }
   const operation=request.url?.match(/^[/]v1[/]bots[/]([a-z]+)$/)?.[1];
@@ -58,5 +67,5 @@ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{
   clearInterval(timer);clearInterval(pruneTimer);
   for(const client of gateway?.clients||[])client.close(1012,'Server restarting');
   gateway?.close();
-  server.close(()=>{void pool.end();void botPool?.end();});
+  server.close(()=>{void pool.end();void botPool?.end();void billingPool?.end();});
 });

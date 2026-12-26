@@ -6,7 +6,8 @@ export const sections={
   communities:['Сообщества','communities.read'],floods:['Флуды','communities.read'],fandoms:['Фандомы','communities.read'],
   wiki:['Wiki','content.read'],bots:['Боты','bots.review'],reports:['Жалобы','reports.read'],appeals:['Апелляции','appeals.review'],
   support:['Поддержка','support.review'],staff:['Персонал','staff.read'],security:['Безопасность','audit.read'],
-  audit:['Журнал действий','audit.read'],announcements:['Объявления','announcements.write'],settings:['Настройки','settings.write']
+  audit:['Журнал действий','audit.read'],announcements:['Объявления','announcements.write'],settings:['Настройки','settings.write'],
+  monetization:['Монетизация','monetization.manage']
 };
 export const labels={
   open:'Новое',assigned:'Назначено',reviewing:'На рассмотрении',waiting:'Ожидает сведений',resolved:'Решено',dismissed:'Отклонено',appealed:'Обжалуется',

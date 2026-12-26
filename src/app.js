@@ -1,3 +1,4 @@
+import {mountPremium} from './monetization/Premium.js';
 import {fetchIssuedIce} from './webrtc-config.js';
 import {mountAdministration} from './administration/AdminWorkspace.js';
 import {mountAssistance} from './administration/Assistance.js';
@@ -40,7 +41,7 @@ import {cropProfileImage} from './profile/ProfileMediaService.js';
 import {removeProfileMedia,saveMyProfile} from './cloud.js';
 import {profileMediaState} from './profile/ProfileService.js';
 import {captureTextAnchor} from './annotations/TextAnchor.js';
-import {mountRichText,runTextCommand,applyTextTool,textTools,setTextExclusions,textSnapshot,focusText,readTextDocument,readImportedDocument,findText,replaceDocumentText,paginateBody,insertInlineIllustration,joinTextDocuments,updateTextDocument} from './editor/RichText.js';
+import {mountRichText,runTextCommand,applyTextTool,textTools,setTextExclusions,textSnapshot,focusText,readTextDocument,readImportedDocument,findText,replaceDocumentText,paginateBody,insertInlineIllustration,joinTextDocuments,updateTextDocument,hasSelectedIllustration,removeSelectedIllustration} from './editor/RichText.js';
 import {sanitizeHtml} from './security/SanitizeHtml.js';
 import {advanceSession,createLocalSession,validateSessionSize} from './evaluation/EvaluationService.js';
 import {fetchCloudPost,fetchStudioHistory,fetchStudioVersion,createStudioCheckpoint} from './cloud.js';
@@ -112,7 +113,7 @@ const workAssets=new AssetService({
 const editorRoot=createPageHistory({
   readContext:()=>{
     const ctx=currentCanvasState();
-    return ctx&&{key:`${ctx.w.id}:${ctx.w.editorMode}`,pages:workPages(ctx.w),index:ctx.idx};
+    return ctx&&{key:`${ctx.w.id}:${ctx.w.editorMode}`,pages:workPages(ctx.w),index:ctx.idx,work:ctx.w};
   },
   apply:target=>{
     state.ui.bookPageIndex=target.index;
@@ -174,7 +175,42 @@ function attachCommunity(){
   });
   activeCommunity={host,key,close};
 }
+let closeAds=()=>{},closePremium=()=>{};
+function attachAds(){
+  closeAds();
+  const page=app.querySelector('.page');
+  const section=state.ui.page,actor=state.user?.id;
+  if(!page||!actor||section==='create')return;
+  const wide=window.matchMedia('(min-width: 1280px)');
+  let stopped=false,loaded=false,inFlight=false,unmount=()=>{};
+  async function check(){
+    if(stopped||loaded||inFlight||!wide.matches)return;
+    inFlight=true;
+    try{
+      const eligible=await rpc('lit_ad_slots',{p_section:section});
+      if(stopped||!wide.matches||!eligible?.length)return;
+      const {mountAds}=await import('./monetization/AdSlots.js');
+      if(!stopped){
+        loaded=true;
+        unmount=mountAds(page,section,actor,eligible);
+      }
+    }catch{
+      // Ads are optional, including while a deployment is upgrading its schema.
+    }finally{inFlight=false;}
+  }
+  wide.addEventListener('change',check);
+  const poll=setInterval(check,30000);
+  closeAds=()=>{
+    stopped=true;
+    clearInterval(poll);
+    wide.removeEventListener('change',check);
+    unmount();
+  };
+  void check();
+}
 function render(){
+  closeAds();
+  closePremium();
   disconnectReadingProgress?.();
   disconnectReadingProgress=null;
   disconnectReaderPages?.();
@@ -188,7 +224,7 @@ function render(){
   activeTextEditor=null;
   if(!authReady){detachAdministration();detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к Фрактум Библиотеке…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
   if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachAdministration();detachCommunity();detachCollaboration();workImages.setActor(null);const auth={pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
-  const map={home:pages.home,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,developers:pages.developerPortal,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,assistance:pages.assistancePage,feedback:pages.feedbackPage};
+  const map={home:pages.home,premium:pages.premiumPage,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,developers:pages.developerPortal,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,assistance:pages.assistancePage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();
   const previouslyFocused=document.activeElement;
@@ -220,6 +256,9 @@ function render(){
   attachCollaboration();
   attachCommunity();
   attachAdministration();
+  attachAds();
+  const premium=app.querySelector('[data-premium]');
+  if(premium)closePremium=mountPremium(premium,attachAds);
 }
 
 function toggleChatPanel(){
@@ -777,6 +816,9 @@ function updateCanvasInspector(){
   const ratio=document.querySelector('#canvasKeepRatio');
   if(ratio){ratio.checked=obj.dataset.keepRatio!=='0';ratio.disabled=obj.dataset.locked==='1';}
   const isImage=obj.dataset.objectType==='image';
+  const remove=box.querySelector('#canvasDeleteButton');
+  remove.textContent=isImage?'Удалить изображение':'Удалить объект';
+  remove.disabled=obj.dataset.locked==='1';
   box.querySelectorAll('[data-image-only]').forEach(button=>button.hidden=!isImage);
   const kind=document.querySelector('#canvasObjectKind');if(kind)kind.textContent=isImage?'Фото / изображение':'Текстовый блок';
   const imageControls=document.querySelector('#canvasImageControls');if(imageControls)imageControls.hidden=!isImage;
@@ -864,6 +906,12 @@ function addCanvasChrome(obj){
   if(obj.querySelector(':scope > .canvas-object-chrome'))return;
   const chrome=document.createElement('div');chrome.className='canvas-object-chrome';chrome.setAttribute('contenteditable','false');
   const move=document.createElement('button');move.type='button';move.className='canvas-move-handle';move.title='Перетащить';move.textContent='⠿';move.addEventListener('pointerdown',e=>startCanvasDrag(e,obj));chrome.appendChild(move);
+  if(obj.dataset.objectType==='image'){
+    const remove=document.createElement('button');
+    remove.type='button';remove.className='canvas-delete-handle';remove.dataset.action='canvas-delete-image';
+    remove.setAttribute('aria-label','Удалить изображение');remove.title='Удалить изображение';remove.textContent='🗑';
+    chrome.appendChild(remove);
+  }
   for(const dir of ['nw','n','ne','e','se','s','sw','w']){const h=document.createElement('span');h.className=`canvas-resize-handle handle-${dir}`;h.dataset.dir=dir;h.addEventListener('pointerdown',e=>startCanvasResize(e,obj,dir));chrome.appendChild(h);}
   const rot=document.createElement('span');rot.className='canvas-rotate-handle';rot.title='Повернуть';rot.addEventListener('pointerdown',e=>startCanvasRotate(e,obj));chrome.appendChild(rot);obj.appendChild(chrome);
 }
@@ -974,7 +1022,12 @@ function attachCanvasInteractions(){
       if(e.shiftKey&&obj.dataset.role!=='body'){e.preventDefault();selectCanvasObject(obj,{extend:true});return;}
       if(!selectedCanvasIds.has(obj.dataset.objectId))selectCanvasObject(obj);
       else refreshCanvasSelection(obj);
-      if(obj.dataset.objectType==='image'&&!e.target.closest('.canvas-object-chrome')&&obj.dataset.locked!=='1')startCanvasDrag(e,obj);},true);
+      if(obj.dataset.objectType==='image'&&!e.target.closest('.canvas-object-chrome')){
+        obj.tabIndex=-1;
+        obj.focus({preventScroll:true});
+        if(obj.dataset.locked!=='1')startCanvasDrag(e,obj);
+      }
+    },true);
     const frame=obj.querySelector('.canvas-text-frame');
     const object=currentCanvasState()?.canvas.objects.find(item=>item.id===obj.dataset.objectId);
     if(!frame||!object)return;
@@ -1016,7 +1069,7 @@ function attachCanvasInteractions(){
     });
   });
   const wanted=state.ui.canvasSelectedObjectId;const target=wanted?canvas.querySelector(`[data-object-id="${CSS.escape(wanted)}"]`):null;if(target)selectCanvasObject(target);
-  if(!document.body.dataset.canvasKeysBound){document.body.dataset.canvasKeysBound='1';document.addEventListener('keydown',e=>{const obj=selectedCanvasObject;if(!obj||!document.body.contains(obj))return;const inText=e.target.closest?.('.canvas-text-content,input,textarea,select');if(inText)return;if((e.key==='Delete'||e.key==='Backspace')){e.preventDefault();deleteSelectedCanvasObject();return;}if((e.ctrlKey||e.metaKey)&&typeof e.key==='string'&&e.key.toLowerCase()==='d'){e.preventDefault();duplicateSelectedCanvasObject();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)&&obj.dataset.locked!=='1'){e.preventDefault();editorRoot.begin('keyboard move');if(obj.dataset.objectType==='image')obj.dataset.layoutMode='free';const step=e.shiftKey?10:1;let x=Number(obj.dataset.x)||0,y=Number(obj.dataset.y)||0,w=Number(obj.dataset.w)||100,h=Number(obj.dataset.h)||100;if(e.key==='ArrowLeft')x-=step;if(e.key==='ArrowRight')x+=step;if(e.key==='ArrowUp')y-=step;if(e.key==='ArrowDown')y+=step;obj.dataset.x=String(clampCanvas(x,0,PAGE_CANVAS_W-w));obj.dataset.y=String(clampCanvas(y,0,PAGE_CANVAS_H-h));applyCanvasObjectGeometry(obj);syncCanvasDomToState();editorRoot.commit();scheduleStudioAutosave();attachCanvasWrapProxies();}if(e.key==='Escape')selectCanvasObject(null);});}
+  if(!document.body.dataset.canvasKeysBound){document.body.dataset.canvasKeysBound='1';document.addEventListener('keydown',e=>{const obj=selectedCanvasObject;if(!obj||!document.body.contains(obj))return;if(e.defaultPrevented||e.target.closest?.('[contenteditable=true],input,textarea,select,[role=dialog]')||state.ui.modal)return;if((e.key==='Delete'||e.key==='Backspace')){e.preventDefault();deleteSelectedCanvasObject();return;}if((e.ctrlKey||e.metaKey)&&typeof e.key==='string'&&e.key.toLowerCase()==='d'){e.preventDefault();duplicateSelectedCanvasObject();return;}if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)&&obj.dataset.locked!=='1'){e.preventDefault();editorRoot.begin('keyboard move');if(obj.dataset.objectType==='image')obj.dataset.layoutMode='free';const step=e.shiftKey?10:1;let x=Number(obj.dataset.x)||0,y=Number(obj.dataset.y)||0,w=Number(obj.dataset.w)||100,h=Number(obj.dataset.h)||100;if(e.key==='ArrowLeft')x-=step;if(e.key==='ArrowRight')x+=step;if(e.key==='ArrowUp')y-=step;if(e.key==='ArrowDown')y+=step;obj.dataset.x=String(clampCanvas(x,0,PAGE_CANVAS_W-w));obj.dataset.y=String(clampCanvas(y,0,PAGE_CANVAS_H-h));applyCanvasObjectGeometry(obj);syncCanvasDomToState();editorRoot.commit();scheduleStudioAutosave();attachCanvasWrapProxies();}if(e.key==='Escape')selectCanvasObject(null);});}
 }
 async function placeUploadedImages(files,x,y){
   const ctx=currentCanvasState();
@@ -1140,7 +1193,7 @@ function moveCanvasObject(fields){
     {index,page:{...target,canvas:{...target.canvas,objects:targetObjects},html:targetObjects.filter(item=>item.type==='text').map(item=>item.html).join('')}}
   ],{index,objectId:object.id});
 }
-function deleteSelectedCanvasObject(){if(!selectedCanvasObject)return;const id=selectedCanvasObject.dataset.objectId,ctx=currentCanvasState();if(!ctx)return;const object=ctx.canvas.objects.find(item=>item.id===id);if(object?.locked){notify('Разблокируйте объект.');return;}if(object?.type==='text'&&plainObjectText(object).length>=200&&!window.confirm('Удалить текстовый блок? Действие можно отменить.'))return;syncCanvasDomToState();editorRoot.begin('delete');ctx.canvas.objects=ctx.canvas.objects.filter(o=>o.id!==id);update(s=>s.ui.canvasSelectedObjectId=null,{persist:false});selectedCanvasObject=null;editorRoot.commit();save();render();}
+function deleteSelectedCanvasObject(){if(!selectedCanvasObject)return;const id=selectedCanvasObject.dataset.objectId,ctx=currentCanvasState();if(!ctx)return;const object=ctx.canvas.objects.find(item=>item.id===id);if(!object)return;if(object.locked){notify('Разблокируйте объект.');return;}if(object?.type==='text'&&plainObjectText(object).length>=200&&!window.confirm('Удалить текстовый блок? Действие можно отменить.'))return;syncCanvasDomToState();editorRoot.begin('delete');ctx.canvas.objects=ctx.canvas.objects.filter(o=>o.id!==id);update(s=>s.ui.canvasSelectedObjectId=null,{persist:false});selectedCanvasObject=null;selectedCanvasIds.clear();editorRoot.commit();save();render();}
 function duplicateSelectedCanvasObject(){if(!selectedCanvasObject)return;const id=selectedCanvasObject.dataset.objectId,ctx=currentCanvasState();if(!ctx)return;syncCanvasDomToState();editorRoot.begin('duplicate');const source=ctx.canvas.objects.find(o=>o.id===id);if(!source)return;const clone=structuredClone(source);clone.id=`${source.type}-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;clone.x=clampCanvas((source.x||0)+28,0,PAGE_CANVAS_W-(source.w||100));clone.y=clampCanvas((source.y||0)+28,0,PAGE_CANVAS_H-(source.h||100));clone.z=Math.max(0,...ctx.canvas.objects.map(o=>Number(o.z)||0))+1;if(clone.type==='image')clone.zIndex=clone.z;ctx.canvas.objects.push(clone);update(s=>s.ui.canvasSelectedObjectId=clone.id,{persist:false});editorRoot.commit();save();render();}
 function setCanvasLayer(mode){if(!selectedCanvasObject)return;if(selectedCanvasObject.dataset.locked==='1'){notify('Разблокируйте объект.');return;}editorRoot.begin('layer');const canvas=selectedCanvasObject.closest('#freePageCanvas');if(!canvas)return;const objects=[...canvas.querySelectorAll(':scope > .canvas-object')].sort((a,b)=>(Number(a.dataset.z)||0)-(Number(b.dataset.z)||0));let i=objects.indexOf(selectedCanvasObject);if(i<0)return;let j=i;if(mode==='front')j=objects.length-1;else if(mode==='back')j=0;else if(mode==='forward')j=Math.min(objects.length-1,i+1);else if(mode==='backward')j=Math.max(0,i-1);objects.splice(i,1);objects.splice(j,0,selectedCanvasObject);objects.forEach((o,k)=>{o.dataset.z=String(k+1);o.style.setProperty('--object-order',String(k+1));});syncCanvasDomToState();editorRoot.commit();save();}
 function toggleCanvasLock(){if(!selectedCanvasObject)return;editorRoot.begin('lock');selectedCanvasObject.dataset.locked=selectedCanvasObject.dataset.locked==='1'?'0':'1';selectedCanvasObject.classList.toggle('is-locked',selectedCanvasObject.dataset.locked==='1');richEditors.get(selectedCanvasObject)?.setEditable(selectedCanvasObject.dataset.locked!=='1',false);syncCanvasDomToState();editorRoot.commit();save();updateCanvasInspector();}
@@ -1175,7 +1228,37 @@ function setPageBackgroundColor(color){const ctx=currentCanvasState();if(!ctx)re
 function setPageTextColor(color){const ctx=currentCanvasState();if(!ctx)return;editorRoot.begin('text color');ctx.canvas.textColor=String(color);editorRoot.commit();applyCanvasBackgroundDom();scheduleStudioAutosave();}
 function setPageBackgroundFit(fit){const ctx=currentCanvasState();if(!ctx)return;editorRoot.begin('background fit');ctx.canvas.background.fit=fit==='contain'?'contain':'cover';editorRoot.commit();applyCanvasBackgroundDom();scheduleStudioAutosave();}
 function setPageBackgroundImage(src){const ctx=currentCanvasState();if(!ctx)return;editorRoot.begin('background');const asset=(ctx.w.mediaLibrary||[]).find(item=>(item.url||item.src)===src);Object.assign(ctx.canvas.background,{image:String(src||''),assetId:asset?.assetId||null,assetPath:asset?.storagePath||null,storagePath:asset?.storagePath||null});delete ctx.canvas.background.backgroundRecoveryKey;editorRoot.commit();applyCanvasBackgroundDom();attachEditorImageStatus();save();}
-function clearPageBackgroundImage(){setPageBackgroundImage('');}
+function clearPageBackgroundImage(){
+  const ctx=currentCanvasState();
+  if(!ctx?.canvas.background.image)return;
+  editorRoot.begin('remove background');
+  ctx.page.image='';
+  setPageBackgroundImage('');
+}
+function studioUsesImage(w,path){
+  const matches=value=>workAssetPath(value)===path;
+  return matches(w.cover)||[...w.documentPages,...w.bookPages].some(page=>
+    matches(page.image)||matches(page.canvas?.background?.image)||
+    page.canvas?.objects?.some(object=>object.storagePath===path||matches(object.url)||
+      hasManuscriptAsset(object.textDocument?.doc,path)));
+}
+async function removeStudioLibraryImage(path){
+  const work=currentCanvasState()?.w;
+  if(!work?.mediaLibrary.some(asset=>asset.storagePath===path))return;
+  if(studioUsesImage(work,path)){notify('Изображение используется в рукописи. Сначала уберите его со страниц или обложки.');return;}
+  const inHistory=work.draftRevision>0&&await rpc('lit_studio_asset_in_history',{
+    p_draft:work.draftId,p_path:path
+  }).catch(()=>null);
+  if(currentCanvasState()?.w!==work||!work.mediaLibrary.some(asset=>asset.storagePath===path)||studioUsesImage(work,path))return;
+  editorRoot.begin('remove library image',{media:true});
+  work.mediaLibrary=work.mediaLibrary.filter(asset=>asset.storagePath!==path);
+  editorRoot.commit();
+  render();
+  if(inHistory)notify('Изображение убрано из медиатеки. Файл сохранён для прежних версий.');
+}
+function hasManuscriptAsset(node,path){
+  return node?.attrs?.media?.assetPath===path||node?.content?.some(child=>hasManuscriptAsset(child,path));
+}
 function mergeBands(bands){const sorted=bands.filter(b=>b.end>b.start).sort((a,b)=>a.start-b.start),out=[];for(const b of sorted){const last=out.at(-1);if(last&&b.start<=last.end)last.end=Math.max(last.end,b.end);else out.push({...b});}return out;}
 function exclusionGradient(bands,height){const m=mergeBands(bands);if(!m.length)return 'none';const stops=['transparent 0%'];for(const b of m){const a=clampCanvas(b.start/height*100,0,100),z=clampCanvas(b.end/height*100,0,100);stops.push(`transparent ${a.toFixed(2)}%`,`rgba(0,0,0,1) ${a.toFixed(2)}%`,`rgba(0,0,0,1) ${z.toFixed(2)}%`,`transparent ${z.toFixed(2)}%`);}stops.push('transparent 100%');return `linear-gradient(to bottom,${stops.join(',')})`;}
 function attachCanvasWrapProxies(root=document){
@@ -1254,6 +1337,8 @@ function applyEditorTool(tool,value){
 }
 function syncEditorToolbar(){
   const editor=activeRichEditor();
+  const remove=app.querySelector('[data-action=remove-inline-media]');
+  if(remove)remove.hidden=!hasSelectedIllustration(editor);
   if(!editor)return;
   const values=textTools(editor);
   const ribbon=document.querySelector('.word-ribbon');
@@ -2483,6 +2568,8 @@ app.addEventListener('click',withOperation(async e=>{
     if(!insertInlineIllustration(activeRichEditor(),asset))notify('Поставьте курсор в текстовый блок.');
     return;
   }
+  if(action==='remove-inline-media'){removeSelectedIllustration(activeRichEditor());return;}
+  if(action==='remove-library-media'){await removeStudioLibraryImage(el.dataset.path);return;}
   if(action==='studio-more-media'){state.ui.studioMediaLimit=(state.ui.studioMediaLimit||24)+24;render();return;}
   if(action==='canvas-full-page'){updateSelectedImage('full',null);return;}
   if(action==='canvas-photo-layer'){updateSelectedImage('stack',el.dataset.layer);return;}
@@ -2493,7 +2580,7 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='canvas-layer'){setCanvasLayer(el.dataset.layer);return;}
   if(action==='canvas-duplicate'){duplicateSelectedCanvasObject();return;}
   if(action==='canvas-lock'){toggleCanvasLock();return;}
-  if(action==='canvas-delete'){deleteSelectedCanvasObject();return;}
+  if(action==='canvas-delete'||action==='canvas-delete-image'){deleteSelectedCanvasObject();return;}
   if(action==='book-page-select'){syncCurrentBookPage();const idx=Number(el.dataset.index)||0;update(s=>{s.ui.bookPageIndex=idx;s.ui.canvasSelectedObjectId=null;if(s.ui.bookViewMode)s.ui.bookSpreadIndex=idx===0?0:(idx%2===1?idx:idx-1);},{persist:false});render();return;}
   if(action==='book-page-prev'){syncCurrentBookPage();update(s=>{s.ui.bookPageIndex=Math.max(0,(s.ui.bookPageIndex||0)-1);s.ui.canvasSelectedObjectId=null;},{persist:false});render();return;}
   if(action==='book-page-next'){syncCurrentBookPage();const w=state.studioWorks.find(x=>x.id===document.querySelector('#workEditor')?.dataset.id);update(s=>{s.ui.bookPageIndex=Math.min(Math.max(0,(w?workPages(w).length:1)-1),(s.ui.bookPageIndex||0)+1);s.ui.canvasSelectedObjectId=null;},{persist:false});render();return;}

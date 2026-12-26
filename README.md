@@ -85,3 +85,7 @@ node scripts/benchmark-book-studio.mjs
 - [Миграции и порядок проверки staging](BOOK_STUDIO_MIGRATIONS.md)
 - [Отчёт о тестировании и замерах](BOOK_STUDIO_TEST_REPORT.md)
 - [Релизный аудит](RELEASE_AUDIT.md)
+
+## Монетизация v0.28
+
+[Размещения, тестовый Premium и подключение платёжного провайдера](MONETIZATION-v0.28.md) · [Изменения v0.28](CHANGELOG-v0.28.md)

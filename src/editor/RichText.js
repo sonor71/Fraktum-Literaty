@@ -130,6 +130,14 @@ export function insertInlineIllustration(editor,asset){
   return editor.chain().focus().insertContent({type:'inlineIllustration',attrs:{media}}).run();
 }
 
+export function hasSelectedIllustration(editor){
+  return editor?.isEditable&&editor.state.selection.node?.type.name==='inlineIllustration';
+}
+
+export function removeSelectedIllustration(editor){
+  return hasSelectedIllustration(editor)&&editor.chain().focus().deleteSelection().run();
+}
+
 const extensions=()=>[
   StarterKit.configure({link:{openOnClick:false,defaultProtocol:'https',protocols:['http','https'],isAllowedUri:url=>/^(?:https?:\/\/|\/(?!\/))/i.test(url)},undoRedo:false,trailingNode:false}),
   TableKit,TextAppearance,ParagraphAppearance,PageBreak,Footnote,InlineIllustration,CanvasExclusions

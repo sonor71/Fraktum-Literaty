@@ -96,9 +96,9 @@ for(const {type,mode,width} of [{type:'work',mode:'document',width:1366},{type:'
 
 test('browser: failed editor image renders an actionable error instead of filename rectangle',async t=>{
   const {page,errors,fixture}=await harness.scenario(t);
-  await page.route('**/assets/home/seventh-horizon.png',route=>route.fulfill({status:404,body:''}));
   await newProject(page);
-  await page.locator('[data-action="insert-canvas-media"]').first().click();
+  await page.route('**/storage/v1/object/sign/lit-work-assets/**',route=>route.fulfill({status:404,body:''}));
+  await page.locator('#mediaUpload').setInputFiles('public/icons/icon-192.png');
   await page.waitForSelector('.canvas-image-object > .media-load-error');
   assert.match(await page.locator('.canvas-image-object > .media-load-error').textContent(),/Загрузите его повторно/);
   assert.deepEqual(fixture.failures,[]);
@@ -257,3 +257,69 @@ test('desktop: open and close evaluation only exposes the selected excerpt',asyn
   assert.equal(fixture.tables.lit_work_versions.some(row=>row.evaluation_open),false);
   assert.match(fixture.tables.lit_studio_drafts[0].snapshot.content,/Полная неопубликованная рукопись/);
 });
+
+for(const mode of ['document','book']){
+  test(`Studio ${mode} deletes inline, background and free images and retains the private asset`,async t=>{
+    const {page,fixture,errors}=await harness.scenario(t);
+    await newProject(page,'work',mode);
+    const library=page.locator('.canvas-media-card');
+    const original=page.locator('#freePageCanvas .canvas-image-object');
+    const background=page.locator('#freePageCanvas .page-background-image');
+    const editor=page.locator('#freePageCanvas .ProseMirror').first();
+    const inline=editor.locator('.studio-inline-image');
+    assert.equal(await library.count(),0);
+    await editor.fill('Страница с иллюстрациями.');
+    await page.locator('#mediaUpload').setInputFiles('public/icons/icon-192.png');
+    await original.waitFor();
+    await original.click();
+    await original.locator('[data-action=canvas-delete-image]').click();
+    await original.waitFor({state:'detached'});
+    await page.keyboard.press('Control+z');
+    await original.waitFor();
+    await original.click();
+    await page.keyboard.press('Backspace');
+    await original.waitFor({state:'detached'});
+    await library.locator('[data-action=set-page-background]').click();
+    await background.waitFor();
+    await editor.press('End');
+    await library.locator('[data-action=insert-inline-media]').click();
+    await inline.waitFor();
+    await inline.click();
+    await page.locator('[data-action=remove-inline-media]').click();
+    await inline.waitFor({state:'detached'});
+    await editor.press('Control+z');
+    await inline.waitFor();
+    await editor.press('Control+y');
+    await inline.waitFor({state:'detached'});
+    await library.locator('[data-action=remove-library-media]').click();
+    assert.equal(await library.count(),1);
+    await page.locator('[data-action=clear-page-background]').click();
+    await background.waitFor({state:'detached'});
+    await page.keyboard.press('Control+z');
+    await background.waitFor();
+    await page.keyboard.press('Control+y');
+    await background.waitFor({state:'detached'});
+    await library.locator('[data-action=remove-library-media]').click();
+    await library.waitFor({state:'detached'});
+    await page.keyboard.press('Control+z');
+    await library.waitFor();
+    await page.keyboard.press('Control+y');
+    await library.waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.querySelector('[data-studio-save-status]')?.textContent==='Черновик сохранён в облаке');
+    assert.equal(fixture.objects.size,1);
+    const draftId=fixture.tables.lit_studio_drafts[0].id;
+    const snapshot=fixture.tables.lit_studio_drafts.find(draft=>draft.id===draftId).snapshot;
+    const activePage=(mode==='book'?snapshot.bookPages:snapshot.documentPages).find(item=>item.canvas.objects.some(object=>object.html?.includes('Страница с иллюстрациями')));
+    assert.equal(activePage.canvas.background.image,'');
+    assert.ok(activePage.canvas.objects.every(object=>object.type!=='image'&&!object.html?.includes('data-work-asset')));
+    assert.deepEqual(snapshot.mediaLibrary,[]);
+    await page.reload();
+    await page.locator('.menu-toggle').click();
+    await page.locator('[data-action=navigate][data-page=create]').first().click();
+    if(mode==='book')await page.locator('[data-action=book-page-select][data-index="2"]').click();
+    await editor.waitFor();
+    assert.equal(await original.count()+await inline.count()+await background.count(),0);
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(fixture.failures,[]);
+  });
+}

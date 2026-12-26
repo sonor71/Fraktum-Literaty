@@ -730,3 +730,28 @@ export async function fetchCloudCallSignals(callId,afterId=0){
   await ensureSession();const me=session?.user?.id;if(!me)return [];
   return rest(`lit_call_signals?call_id=eq.${callId}&recipient_id=eq.${me}&id=gt.${Number(afterId)||0}&select=id,call_id,sender_id,recipient_id,signal_type,payload,created_at&order=id.asc`);
 }
+
+export async function uploadAdBanner(file){
+  const extensions={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+  const extension=extensions[file.type];
+  if(!extension||file.size>5242880)throw new Error('Выберите JPEG, PNG или WebP до 5 МиБ.');
+  await ensureSession();
+  const actor=session?.user?.id;
+  if(!actor)throw new Error('Сначала войдите в аккаунт.');
+  const path=actor+'/'+crypto.randomUUID()+'.'+extension;
+  await uploadMedia('lit-ad-banners',path,file,actor);
+  return path;
+}
+
+export async function signAdBanner(path,actor){
+  await ensureSession();
+  if(session?.user?.id!==actor||!/^[-a-f0-9]{36}\/[-a-f0-9]{36}\.(jpg|png|webp)$/.test(path)){
+    throw new Error('Рекламное изображение недоступно.');
+  }
+  const bucket='lit-ad-banners';
+  const response=await fetch(`${SUPABASE_URL}/storage/v1/object/sign/${bucket}/${path}`,{
+    method:'POST',headers:authHeaders(),body:JSON.stringify({expiresIn:60})
+  });
+  const result=await parse(response,'Supabase Storage');
+  return storageSignedUrl(SUPABASE_URL,result?.signedURL||result?.signedUrl,bucket);
+}

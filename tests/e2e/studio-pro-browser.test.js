@@ -227,6 +227,17 @@ test('inline and free images use the same private assets in the editor and publi
   await action(page,'confirm-publish-work').click();
   await page.waitForFunction(()=>document.querySelector('.studio-editor-head small')?.textContent.includes('опубликовано'));
   assert.equal(fixture.tables.lit_work_versions[0].content.documentPages[0].canvas.objects.filter(item=>item.type==='image').length,1);
+  await action(page,'add-document-page').click();
+  await library.locator('[data-action="insert-canvas-media"]').click();
+  await free.waitFor();
+  await page.locator('[data-action="book-page-select"][data-index="0"]').click();
+  await free.click();
+  await page.locator('#canvasDeleteButton').click();
+  await free.waitFor({state:'detached'});
+  await waitForSave(page);
+  const draft=(await stateOf(page)).work;
+  assert.equal(draft.documentPages[0].canvas.objects.some(item=>item.type==='image'),false);
+  assert.equal(draft.documentPages[1].canvas.objects.find(item=>item.type==='image')?.assetPath,assetPath);
   const readerId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   fixture.tables.lit_profiles.push({...PROFILE,id:readerId,username:'studio-reader',nickname:'Studio Reader',account_role:'reader',author_verified:false});
   fixture.session={...fixture.session,user:{id:readerId}};

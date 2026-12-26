@@ -140,7 +140,26 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
         return reply(null);
       }
       if(['lit_evaluate_my_achievements','lit_replace_my_profile_details','lit_replace_my_taxonomy_v2_preferences','lit_replace_work_taxonomy'].includes(rpc))return reply(null);
-      if(rpc==='lit_admin_access')return reply({});
+      if(rpc==='lit_admin_access')return reply(fixture.monetizationAdmin?{role:'owner',permissions:['monetization.manage'] }:{});
+      if(rpc==='lit_studio_asset_in_history')return reply(false);
+      if(rpc==='lit_ad_slots')return reply(fixture.premium?.active?[]:fixture.ads||[]);
+      if(rpc==='lit_ad_event')return reply(null);
+      if(rpc==='lit_premium'){
+        const data=fixture.premium;
+        if(!data)return reply({active:false,price:199,checkout_mode:'off',payments:[]});
+        if(body.p_action==='start-test')data.payments.unshift({id:crypto.randomUUID(),mode:'test',amount:19900,status:'pending'});
+        if(['confirm-test','cancel-test'].includes(body.p_action)){
+          const payment=data.payments.find(p=>p.id===body.p_id);
+          payment.status=body.p_action==='confirm-test'?'paid':'cancelled';
+          if(payment.status==='paid'){data.active=true;data.expires_at='2099-01-01T00:00:00Z';}
+        }
+        return reply(data);
+      }
+      if(rpc==='lit_monetization_admin'&&fixture.monetizationAdmin){
+        fixture.campaigns??=[];
+        if(body.p_action==='save-campaign')fixture.campaigns=[{...body.p_data,id:body.p_data.id||crypto.randomUUID(),impressions:0,clicks:0}];
+        return reply({campaigns:fixture.campaigns,active_count:0,revenue:0,mode:'off',subscriptions:[],grants:[],payments:[],audit:[]});
+      }
       if(rpc==='lit_platform_notice')return reply({announcements:[],maintenance:false,public_beta:false});
       failures.push(`Unhandled RPC fixture: ${rpc}`);
       return reply({message:`Unhandled fixture RPC ${rpc}`},500);
