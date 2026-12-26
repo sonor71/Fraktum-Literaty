@@ -55,7 +55,7 @@ export function yooKassaClient({shop,secret,returnUrl,fetcher=fetch}){
   return {
     async checkShop(mode){
       const config=await request('/me');
-      verified(String(config.account_id)===shop&&config.test===(mode==='test'));
+      verified(String(config.account_id)===shop&&config.test===(mode==='test')&&config.status==='enabled');
     },
     create(order){
       const amount={value:Math.floor(order.amount/100)+'.'+String(order.amount%100).padStart(2,'0'),currency:'RUB'};
@@ -131,10 +131,13 @@ export function yooKassaBilling({pool,client,mode,recurring}){
         let saved;
         try{saved=await client.method(method);}
         catch(error){if(error.code!=='provider_http_404')throw error;}
-        if(!saved||saved.id!==method||saved.saved!==true||saved.status==='inactive'||saved.status==='canceled'){
+        if(saved)verified(saved.id===method);
+        if(!saved||saved.status==='inactive'){
           await rpc('unavailable',[id,mode,method]);
           return null;
         }
+        if(saved.status==='pending')return null;
+        verified(saved.saved===true&&saved.status==='active');
       }
     }
     await checkShop();

@@ -45,7 +45,7 @@ test('YooKassa orders, recurring agreements, refunds and ACL run through the mig
       if(uncertain){uncertain=false;throw new Error('connection lost after payment create');}
       return Response.json(payments.get(attempts.get(key)));
     }
-    if(path.endsWith('/me'))return Response.json({account_id:'1000',test:activeMode==='test'});
+    if(path.endsWith('/me'))return Response.json({account_id:'1000',test:activeMode==='test',status:'enabled'});
     if(path.includes('/payment_methods/')){
       if(beforeMethod)await beforeMethod();
       return Response.json({id,saved:methodAvailable,status:methodAvailable?'active':'inactive'});
