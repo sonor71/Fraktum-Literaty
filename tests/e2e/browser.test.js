@@ -175,11 +175,15 @@ test('manifest and icon responses have the advertised browser MIME and dimension
   const manifest=await page.request.get(`${harness.baseURL}/manifest.webmanifest`);
   assert.match(manifest.headers()['content-type'],/application\/manifest\+json/);
   for(const icon of (await manifest.json()).icons){
+    const response=await page.request.get(harness.baseURL+icon.src);
+    assert.ok(response.ok());
+    assert.match(response.headers()['content-type'],icon.type==='image/svg+xml'?/image\/svg\+xml/:/image\/png/);
     const dimensions=await page.evaluate(async src=>{
       const image=new Image();image.src=src;await image.decode();
       return `${image.naturalWidth}x${image.naturalHeight}`;
     },icon.src);
-    assert.equal(dimensions,icon.sizes);
+    if(icon.sizes==='any'){const [width,height]=dimensions.split('x').map(Number);assert.ok(width>0);assert.equal(width,height);}
+    else assert.equal(dimensions,icon.sizes);
   }
   assertClean(scenario);
 });

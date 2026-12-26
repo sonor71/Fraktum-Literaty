@@ -32,26 +32,27 @@ export function createPageHistory({readContext,apply,onChange,limit=100}){
     if(!entry)return false;
     const other=side==='before'?'after':'before';
     for(const change of entry.changes||[entry])current.pages.splice(change.index,change[other].length,...structuredClone(change[side]));
+    if(entry.media)current.work.mediaLibrary=structuredClone(entry.media[side]);
     target.push(entry);
     apply(entry[`${side}Selection`]);
     onChange();
     return true;
   }
   return {
-    begin(_label,{selection,group,count=1}={}){
+    begin(_label,{selection,group,count=1,media=false}={}){
       const current=scope();
       if(!current||transaction)return;
       transaction={index:current.index,before:structuredClone(current.pages.slice(current.index,current.index+count)),
-        beforeSelection:selection||{index:current.index},group};
+        beforeSelection:selection||{index:current.index},group,media:media?structuredClone(current.work.mediaLibrary):null};
     },
     commit({count=1,selection}={}){
       const current=scope();
       if(!transaction||!current)return false;
-      const {index,before,beforeSelection,group}=transaction;
+      const {index,before,beforeSelection,group,media}=transaction;
       transaction=null;
       const after=structuredClone(current.pages.slice(index,index+count));
-      if(JSON.stringify(before)===JSON.stringify(after))return false;
-      record({index,before,after,beforeSelection,afterSelection:selection||{index:current.index}},group);
+      if(!media&&JSON.stringify(before)===JSON.stringify(after))return false;
+      record({index,before,after,media:media?{before:media,after:structuredClone(current.work.mediaLibrary)}:null,beforeSelection,afterSelection:selection||{index:current.index}},group);
       return true;
     },
     cancel(){transaction=null;},

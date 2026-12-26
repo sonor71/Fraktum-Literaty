@@ -1,3 +1,4 @@
+import {mountAdminMonetization} from '../monetization/AdminMonetization.js';
 import {esc} from '../ui.js';
 import {action,date,field,listView,options,overview,sections,textLabel} from './AdminViews.js';
 
@@ -12,6 +13,7 @@ const idField=(name,title,required=false)=>`<label>${title}<input name="${name}"
 const danger='Сохранить административное решение?';
 
 export function mountAdministration(root,api,actor){
+  let closeMonetization=()=>{};
   let closed=false,revision=0,access,section,filters={},rows=[],detail,meta;
   const has=permission=>access?.permissions?.includes(permission);
   root.innerHTML=`<header class="admin-head"><div><h1>Управление FRAKTUM</h1><p data-admin-role></p></div>${action('reload','Обновить')}</header>
@@ -33,6 +35,13 @@ export function mountAdministration(root,api,actor){
   async function load(){
     if(!section)return;
     const pending=++revision,current=section;
+    closeMonetization();
+    if(current==='monetization'){
+      content.innerHTML='<h2>Монетизация</h2><section data-admin-monetization></section>';
+      closeMonetization=mountAdminMonetization(content.querySelector('[data-admin-monetization]'));
+      notice('');
+      return;
+    }
     notice('Загрузка…');
     try{
       const data=await api.read(current,{limit:26,...filters});
@@ -222,5 +231,5 @@ export function mountAdministration(root,api,actor){
       navigation();await load();
     }catch(error){notice(error.message,true);}
   })();
-  return ()=>{closed=true;revision++;root.removeEventListener('click',click);root.removeEventListener('submit',submit);};
+  return ()=>{closed=true;revision++;closeMonetization();root.removeEventListener('click',click);root.removeEventListener('submit',submit);};
 }
