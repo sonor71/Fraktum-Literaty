@@ -43,5 +43,6 @@ The canonical in-repository history currently starts at the additive v0.19 bound
 ### v0.28 Монетизация
 
 - `20261226153000_monetization.sql` — кампании, приватные баннеры, Premium, серверные платёжные операции и административные полномочия.
+- `20261226153100_studio_asset_history.sql` — проверка ссылок на файлы в сохранённых версиях под существующим RLS.
 
 [Порядок установки на стенде и подключение провайдера](../../MONETIZATION-v0.28.md)

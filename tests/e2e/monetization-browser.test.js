@@ -59,7 +59,7 @@ test('a session that starts with Premium never loads the advertising module or i
   await page.reload();
   await status;
   assert.equal(await page.locator('.ad-placement').count(),0);
-  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(entry=>
+  assert.equal(await page.evaluate(()=>globalThis.performance.getEntriesByType('resource').some(entry=>
     entry.name.includes('/monetization/AdSlots.js')||entry.name.includes('/lit-ad-banners/'))),false);
   assert.deepEqual(errors,[]);
   assert.deepEqual(fixture.failures,[]);

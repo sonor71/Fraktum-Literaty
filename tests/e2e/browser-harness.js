@@ -141,6 +141,7 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
       }
       if(['lit_evaluate_my_achievements','lit_replace_my_profile_details','lit_replace_my_taxonomy_v2_preferences','lit_replace_work_taxonomy'].includes(rpc))return reply(null);
       if(rpc==='lit_admin_access')return reply(fixture.monetizationAdmin?{role:'owner',permissions:['monetization.manage'] }:{});
+      if(rpc==='lit_studio_asset_in_history')return reply(false);
       if(rpc==='lit_ad_slots')return reply(fixture.premium?.active?[]:fixture.ads||[]);
       if(rpc==='lit_ad_event')return reply(null);
       if(rpc==='lit_premium'){

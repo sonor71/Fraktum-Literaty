@@ -13,6 +13,7 @@ test('campaign ACL, billing and expiry run through PostgreSQL RLS and the real R
   const db=await administrationDatabase();
   t.after(()=>db.close());
   await db.admin(async sql=>sql.exec(await migration('20261226153000_monetization')));
+  await db.admin(async sql=>sql.exec(await migration('20261226153100_studio_asset_history')));
   await db.boot(owner);
   const call=(actor,sql,params=[])=>db.acting(actor,async connection=>(await connection.query(sql,params)).rows[0]?.result);
   const admin=(actor,action,data={},operation=crypto.randomUUID())=>call(actor,'select public.lit_monetization_admin($1,$2,$3) result',[action,data,operation]);
@@ -72,4 +73,15 @@ test('campaign ACL, billing and expiry run through PostgreSQL RLS and the real R
     }finally{await sql.exec('reset role');}
   });
   assert.equal(Number((await admin(owner,'read')).revenue),19900);
+
+  const draft=crypto.randomUUID();
+  await db.admin(async sql=>{
+    await sql.query('insert into public.lit_studio_drafts(id,author_id,revision,mutation_id,snapshot) values($1,$2,1,gen_random_uuid(),$3)',
+      [draft,owner,{}]);
+    await sql.query('insert into public.lit_studio_checkpoints(id,draft_id,author_id,revision,name,snapshot) values(gen_random_uuid(),$1,$2,1,$3,$4)',
+      [draft,owner,'Сохранённый макет',{bookPages:[{canvas:{objects:[{assetPath:banner}]}}]}]);
+  });
+  const historical=actor=>call(actor,'select public.lit_studio_asset_in_history($1,$2) result',[draft,banner]);
+  assert.equal(await historical(owner),true);
+  assert.equal(await historical(reader),false);
 });

@@ -123,7 +123,7 @@ test('duplicate programmatic auth submissions issue one request and preserve the
   });
   await page.waitForFunction(()=>document.querySelector('#loginOtpRequestForm button[type="submit"]').disabled);
   release();
-  await page.waitForFunction(()=>document.querySelector('#operationFeedback')?.textContent.includes('delayed OTP rejection'));
+  await page.waitForFunction(()=>document.querySelector('#operationFeedback')?.textContent.includes('Слишком много запросов кода'));
   assert.equal(calls,1);
   assert.equal(await page.locator('#loginOtpRequestForm [name="identifier"]').inputValue(),'preserve@example.test');
   assert.deepEqual(fixture.failures,[]);

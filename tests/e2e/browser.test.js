@@ -65,6 +65,7 @@ test('login submits OTP and restores a real rendered profile with a fixture sess
 test('async auth failure shows feedback, disables the pressed control and preserves typed fields',async t=>{
   const scenario=await harness.scenario(t,{authenticated:false});
   const {page,context}=scenario;
+  await page.clock.install();
   let completeRequest;
   const pending=new Promise(resolve=>{completeRequest=resolve;});
   await context.route(`${BACKEND_ORIGIN}/auth/v1/otp`,async route=>{
@@ -80,8 +81,11 @@ test('async auth failure shows feedback, disables the pressed control and preser
   assert.equal(await submit.isDisabled(),true);
   completeRequest();
   await page.waitForSelector('#operationFeedback');
-  assert.match(await page.locator('#operationFeedback').innerText(),/OTP rate limit regression/);
+  assert.match(await page.locator('#operationFeedback').innerText(),/Слишком много запросов кода/);
   assert.equal(await identifier.inputValue(),'keep-this@example.test');
+  await page.waitForFunction(()=>document.querySelector('#loginOtpRequestForm button[type="submit"]').textContent.includes('Повтор через'));
+  assert.equal(await submit.isDisabled(),true);
+  await page.clock.fastForward(61000);
   await page.waitForFunction(()=>!document.querySelector('#loginOtpRequestForm button[type="submit"]').disabled);
   assert.equal(await submit.getAttribute('aria-busy'),null);
   assert.deepEqual(scenario.fixture.failures,[]);

@@ -1235,20 +1235,26 @@ function clearPageBackgroundImage(){
   ctx.page.image='';
   setPageBackgroundImage('');
 }
-function removeStudioLibraryImage(path){
-  const ctx=currentCanvasState();
-  if(!ctx?.w.mediaLibrary.some(asset=>asset.storagePath===path))return;
-  const {w}=ctx;
+function studioUsesImage(w,path){
   const matches=value=>workAssetPath(value)===path;
-  const referenced=[...w.documentPages,...w.bookPages].some(page=>
+  return matches(w.cover)||[...w.documentPages,...w.bookPages].some(page=>
     matches(page.image)||matches(page.canvas?.background?.image)||
     page.canvas?.objects?.some(object=>object.storagePath===path||matches(object.url)||
       hasManuscriptAsset(object.textDocument?.doc,path)));
-  if(referenced||matches(w.cover)){notify('Изображение используется в рукописи. Сначала уберите его со страниц или обложки.');return;}
+}
+async function removeStudioLibraryImage(path){
+  const work=currentCanvasState()?.w;
+  if(!work?.mediaLibrary.some(asset=>asset.storagePath===path))return;
+  if(studioUsesImage(work,path)){notify('Изображение используется в рукописи. Сначала уберите его со страниц или обложки.');return;}
+  const inHistory=work.draftRevision>0&&await rpc('lit_studio_asset_in_history',{
+    p_draft:work.draftId,p_path:path
+  }).catch(()=>null);
+  if(currentCanvasState()?.w!==work||!work.mediaLibrary.some(asset=>asset.storagePath===path)||studioUsesImage(work,path))return;
   editorRoot.begin('remove library image',{media:true});
-  w.mediaLibrary=w.mediaLibrary.filter(asset=>asset.storagePath!==path);
+  work.mediaLibrary=work.mediaLibrary.filter(asset=>asset.storagePath!==path);
   editorRoot.commit();
   render();
+  if(inHistory)notify('Изображение убрано из медиатеки. Файл сохранён для прежних версий.');
 }
 function hasManuscriptAsset(node,path){
   return node?.attrs?.media?.assetPath===path||node?.content?.some(child=>hasManuscriptAsset(child,path));
@@ -2563,7 +2569,7 @@ app.addEventListener('click',withOperation(async e=>{
     return;
   }
   if(action==='remove-inline-media'){removeSelectedIllustration(activeRichEditor());return;}
-  if(action==='remove-library-media'){removeStudioLibraryImage(el.dataset.path);return;}
+  if(action==='remove-library-media'){await removeStudioLibraryImage(el.dataset.path);return;}
   if(action==='studio-more-media'){state.ui.studioMediaLimit=(state.ui.studioMediaLimit||24)+24;render();return;}
   if(action==='canvas-full-page'){updateSelectedImage('full',null);return;}
   if(action==='canvas-photo-layer'){updateSelectedImage('stack',el.dataset.layer);return;}
