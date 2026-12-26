@@ -2,8 +2,12 @@ begin;
 
 -- Keep v0.28 grants and paid entitlements as the only source used by advertising.
 update lit_private.billing_settings set checkout_mode='off';
-revoke execute on function lit_private.billing_start(uuid,uuid),
-  lit_private.billing_paid(uuid,text,integer,text) from lit_billing_service;
+do $$begin
+  if to_regrole('lit_billing_service') is not null then
+    revoke execute on function lit_private.billing_start(uuid,uuid),
+      lit_private.billing_paid(uuid,text,integer,text) from lit_billing_service;
+  end if;
+end$$;
 
 create table lit_private.billing_plans (
   id text primary key,
@@ -106,7 +110,10 @@ declare name text;
 begin
   foreach name in array array['billing_plans','billing_prices','billing_recurring','billing_consents','billing_refunds','billing_notices','billing_terms'] loop
     execute format('alter table lit_private.%I enable row level security',name);
-    execute format('revoke all on lit_private.%I from public,anon,authenticated,lit_billing_service',name);
+    execute format('revoke all on lit_private.%I from public,anon,authenticated',name);
+    if to_regrole('lit_billing_service') is not null then
+      execute format('revoke all on lit_private.%I from lit_billing_service',name);
+    end if;
   end loop;
 end
 $$;
@@ -644,11 +651,15 @@ revoke all on function lit_private.yk_runtime(text,boolean,boolean,text),lit_pri
   lit_private.yk_unavailable(uuid,text,text),lit_private.yk_dispatch(uuid,text,text),lit_private.yk_sync(uuid,text,text,text,integer,text,integer,text,text),
   lit_private.yk_refund(uuid,text,text,text,integer,text),lit_private.yk_queue(text),lit_private.yk_touch(uuid,text),lit_private.yk_notices(text)
   from public,anon,authenticated;
-grant execute on function lit_private.yk_runtime(text,boolean,boolean,text),lit_private.yk_checkout(uuid,uuid,text,integer,text,boolean,text),
-  lit_private.yk_resume(uuid,uuid,text),lit_private.yk_order(uuid,text),lit_private.yk_method(uuid,text),
-  lit_private.yk_unavailable(uuid,text,text),lit_private.yk_dispatch(uuid,text,text),lit_private.yk_sync(uuid,text,text,text,integer,text,integer,text,text),
-  lit_private.yk_refund(uuid,text,text,text,integer,text),lit_private.yk_queue(text),lit_private.yk_touch(uuid,text),lit_private.yk_notices(text)
-  to lit_billing_service;
+do $$begin
+  if to_regrole('lit_billing_service') is not null then
+    grant execute on function lit_private.yk_runtime(text,boolean,boolean,text),lit_private.yk_checkout(uuid,uuid,text,integer,text,boolean,text),
+      lit_private.yk_resume(uuid,uuid,text),lit_private.yk_order(uuid,text),lit_private.yk_method(uuid,text),
+      lit_private.yk_unavailable(uuid,text,text),lit_private.yk_dispatch(uuid,text,text),lit_private.yk_sync(uuid,text,text,text,integer,text,integer,text,text),
+      lit_private.yk_refund(uuid,text,text,text,integer,text),lit_private.yk_queue(text),lit_private.yk_touch(uuid,text),lit_private.yk_notices(text)
+      to lit_billing_service;
+  end if;
+end$$;
 
 notify pgrst,'reload schema';
 commit;

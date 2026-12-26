@@ -21,6 +21,10 @@ end
 $$;
 
 revoke all on function lit_private.yk_release_runtime(text,boolean,boolean,text,text) from public,anon,authenticated;
-grant execute on function lit_private.yk_release_runtime(text,boolean,boolean,text,text) to lit_billing_service;
+do $$begin
+  if to_regrole('lit_billing_service') is not null then
+    grant execute on function lit_private.yk_release_runtime(text,boolean,boolean,text,text) to lit_billing_service;
+  end if;
+end$$;
 
 commit;
