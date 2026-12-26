@@ -1036,3 +1036,13 @@ button[aria-busy="true"]::after{content:' …'}
 .ad-placement-left img,.ad-placement-right img{max-height:420px}
 .premium-card{margin-bottom:16px}
 @media(max-width:1279px){.ad-placement{display:none}}
+
+.premium-plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+.premium-plan,.premium-confirm{display:grid;align-content:start;gap:8px;min-width:0}
+.premium-plan h3,.premium-plan p{margin:0}
+.premium-plan-label,.premium-price{color:#e5ba72}
+.premium-price{font-size:1.55rem;font-weight:700}
+.premium-confirm,.premium-terms{margin:12px 0}
+.premium-confirm label{display:block}
+.premium-confirm input{width:auto}
+.premium-terms p{white-space:pre-wrap;overflow-wrap:anywhere}

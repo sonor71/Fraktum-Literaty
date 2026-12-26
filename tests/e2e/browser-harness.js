@@ -144,16 +144,17 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
       if(rpc==='lit_studio_asset_in_history')return reply(false);
       if(rpc==='lit_ad_slots')return reply(fixture.premium?.active?[]:fixture.ads||[]);
       if(rpc==='lit_ad_event')return reply(null);
-      if(rpc==='lit_premium'){
-        const data=fixture.premium;
-        if(!data)return reply({active:false,price:199,checkout_mode:'off',payments:[]});
-        if(body.p_action==='start-test')data.payments.unshift({id:crypto.randomUUID(),mode:'test',amount:19900,status:'pending'});
-        if(['confirm-test','cancel-test'].includes(body.p_action)){
-          const payment=data.payments.find(p=>p.id===body.p_id);
-          payment.status=body.p_action==='confirm-test'?'paid':'cancelled';
-          if(payment.status==='paid'){data.active=true;data.expires_at='2099-01-01T00:00:00Z';}
-        }
-        return reply(data);
+      if(rpc==='lit_subscription'){
+        const data=fixture.premium||{active:false,checkout_mode:'off',payments:[]};
+        const plans=[['monthly',1,19900],['semiannual',6,79900],['annual',12,139900],['biennial',24,249900]]
+          .map(([id,months,amount])=>({id,months,amount,version:1,enabled:true}));
+        return reply({plans,recurring:{enabled:false},...data});
+      }
+      if(rpc==='lit_billing_admin'&&fixture.monetizationAdmin){
+        const plans=fixture.billingPlans??=[{id:'monthly',months:1,amount:19900,version:1,enabled:true}];
+        if(body.p_action==='price')Object.assign(plans.find(p=>p.id===body.p_data.plan),
+          {amount:body.p_data.amount,enabled:body.p_data.enabled,version:body.p_data.version+1});
+        return reply({plans,prices:[],sales:[],mode:'off'});
       }
       if(rpc==='lit_monetization_admin'&&fixture.monetizationAdmin){
         fixture.campaigns??=[];
