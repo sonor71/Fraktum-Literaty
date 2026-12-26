@@ -1,9 +1,24 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {spawn} from 'node:child_process';
 let server;
-test.before(async()=>{server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'5199',VITE_SUPABASE_URL:'https://example.supabase.co',VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_e2e_test'},stdio:'ignore'});for(let i=0;i<30;i++){try{if((await fetch('http://127.0.0.1:5199/')).ok)return;}catch{}await new Promise(r=>setTimeout(r,50));}throw new Error('application did not start');});
+test.before(async()=>{
+ const env={...process.env,PORT:'5199',VITE_SUPABASE_URL:'https://example.supabase.co',VITE_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_e2e_test'};
+ server=spawn(process.execPath,['server.mjs'],{env,stdio:['ignore','ignore','pipe']});
+ let startupError='';
+ server.stderr.on('data',chunk=>{startupError+=String(chunk).slice(0,2000);startupError=startupError.slice(-2000);});
+ const deadline=Date.now()+10000;
+ while(Date.now()<deadline&&server.exitCode===null){
+   try{if((await fetch('http://127.0.0.1:5199/')).ok)return;}catch{}
+   await new Promise(resolve=>setTimeout(resolve,50));
+ }
+ throw new Error('application did not start '+startupError);
+});
 test.after(()=>server?.kill());
 test('application serves onboarding shell and editor modules',async()=>{
- const html=await (await fetch('http://127.0.0.1:5199/')).text();assert.match(html,/id="app"/);assert.match(html,/src="\/src\/app\.js"/);
+ const html=await (await fetch('http://127.0.0.1:5199/')).text();assert.match(html,/id="app"/);assert.match(html,/src="\/src\/site\.js"/);
+ const entry=await fetch('http://127.0.0.1:5199/src/site.js');
+ assert.equal(entry.status,200);
+ assert.match(entry.headers.get('content-type'),/javascript/);
+ assert.match(await entry.text(),/import\(['"]\.\/app\.js['"]\)/);
  for(const path of ['/src/app.js','/src/pages.js','/src/editor/EditorRoot.js','/src/editor/HistoryManager.js','/src/editor/AssetService.js','/src/profile/ProfileView.js','/src/evaluation/EvaluationService.js','/src/feedback/FeedbackView.js'])assert.equal((await fetch(`http://127.0.0.1:5199${path}`)).status,200);
 });
 test('runtime configuration is executable JavaScript and static files win over the SPA fallback',async()=>{

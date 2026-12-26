@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {loadLegalPublication} from './legal-publication.mjs';
 
 export const PUBLIC_RUNTIME_KEYS = [
   'VITE_SUPABASE_URL',
@@ -100,6 +101,7 @@ export function createRuntimeConfig(environment) {
     }
     config.VITE_COMMUNICATION_URL=endpoint.origin;
   }
+  config.legal=loadLegalPublication(cleanValue(environment.LIT_PUBLIC_LEGAL_FILE));
   return config;
 }
 

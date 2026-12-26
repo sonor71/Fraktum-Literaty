@@ -1,3 +1,4 @@
+import {legalFooter} from './legal/routes.js';
 import {mountPremium} from './monetization/Premium.js';
 import {fetchIssuedIce} from './webrtc-config.js';
 import {mountAdministration} from './administration/AdminWorkspace.js';
@@ -223,7 +224,7 @@ function render(){
   pendingCompositions.clear();
   activeTextEditor=null;
   if(!authReady){detachAdministration();detachCommunity();detachCollaboration();app.innerHTML='<main class="onboarding"><section class="onboard-card"><h2>Подключение к Фрактум Библиотеке…</h2><p class="muted">Проверяем сессию Supabase.</p></section></main>';return;}
-  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachAdministration();detachCommunity();detachCollaboration();workImages.setActor(null);const auth={pending:otpPending,fromApp:false}; app.innerHTML= loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()); attachSpecial(); return; }
+  if(!isCloudAuthenticated()||!state.user||forceAuthScreen){detachAdministration();detachCommunity();detachCollaboration();workImages.setActor(null);const auth={pending:otpPending,fromApp:false}; app.innerHTML=(loginMode?pages.loginPage(auth):(signupRole?pages.registration(signupRole,auth):pages.onboarding()))+legalFooter(); attachSpecial(); return; }
   const map={home:pages.home,premium:pages.premiumPage,post:pages.postPage,evaluate:pages.evaluatePage,evaluation:pages.evaluationSession,read:pages.readDiscovery,work:pages.workDetailPage,reader:pages.readerPage,library:pages.library,create:pages.createPage,notes:pages.notesPage,communities:pages.communitiesPage,community:pages.communityDetail,developers:pages.developerPortal,messages:pages.messagesPage,profile:pages.profilePage,analytics:pages.analyticsPage,admin:pages.adminPage,assistance:pages.assistancePage,feedback:pages.feedbackPage};
   const persistentChat=app.querySelector('.chat-shell');
   const chatScroll=chat.captureScroll();
@@ -2510,7 +2511,7 @@ app.addEventListener('click',withOperation(async e=>{
   if(action==='open-post') return postDialog();
   if(action==='open-notifications'){await refreshNotifications(false);notificationCenter();return;}
   if(action==='notifications-read-all'){await markAllNotificationsRead();await refreshNotifications(false);notificationCenter();return;}
-  if(action==='notification-open'){await markNotificationRead(el.dataset.id);await refreshNotifications(false);closeModal();if(el.dataset.kind==='assistance')return go('assistance');if(el.dataset.kind==='community'&&el.dataset.entity)return go('community',{route:{selectedCommunityId:el.dataset.entity,communitySection:'overview'}});if(el.dataset.kind==='conversation'&&el.dataset.entity){update(s=>{s.ui.selectedChatId=el.dataset.entity;s.ui.page='messages';},{persist:false});await refreshCloudChats(false);}render();return;}
+  if(action==='notification-open'){await markNotificationRead(el.dataset.id);await refreshNotifications(false);closeModal();if(el.dataset.kind==='premium')return go('premium');if(el.dataset.kind==='assistance')return go('assistance');if(el.dataset.kind==='community'&&el.dataset.entity)return go('community',{route:{selectedCommunityId:el.dataset.entity,communitySection:'overview'}});if(el.dataset.kind==='conversation'&&el.dataset.entity){update(s=>{s.ui.selectedChatId=el.dataset.entity;s.ui.page='messages';},{persist:false});await refreshCloudChats(false);}render();return;}
   if(action==='report-content') return reportDialog(el.dataset.targetType||'content',el.dataset.targetId||'');
   if(action==='open-post-comments') return postCommentsDialog(el.dataset.id);
   if(action==='react-post-comment') return reactPostComment(el.dataset.post,el.dataset.id,el.dataset.kind);

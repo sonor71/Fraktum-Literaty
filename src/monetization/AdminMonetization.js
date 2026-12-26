@@ -1,6 +1,7 @@
+import {mountAdminBilling} from './AdminBilling.js';
 import {rpc,uploadAdBanner} from '../cloud.js';
 import {esc} from '../ui.js';
-import {displayDate,paymentStatus} from './Premium.js';
+import {displayDate,money,paymentStatus,planNames} from './Premium.js';
 
 const placements={'left':'Слева','right':'Справа','home-recommendations':'Под «Для вас»','home-progress':'Под «Ваш прогресс»'};
 const sections={home:'Главная',post:'Публикация',evaluate:'Оценить',evaluation:'Сессия оценки',read:'Читать',
@@ -18,9 +19,9 @@ const checks=(name,labels,values)=>Object.entries(labels).map(([key,title])=>
 
 export function mountAdminMonetization(root){
   const uploads=new WeakMap();
-  let packet,offset=0,tab='ads',closed=false;
+  let packet,offset=0,tab='ads',closed=false,closeBilling;
   root.innerHTML=`<nav class="tabs" aria-label="Монетизация"><button type="button" data-money="ads">Реклама</button>
-    <button type="button" data-money="subscriptions">Подписки</button></nav>
+    <button type="button" data-money="subscriptions">Подписки</button><button type="button" data-money="billing">Оплата и тарифы</button></nav>
     <p role="status" data-money-status></p><div data-money-editor></div><div data-money-list></div>`;
   const status=root.querySelector('[data-money-status]');
   const container=root.querySelector('[data-money-list]');
@@ -42,20 +43,27 @@ export function mountAdminMonetization(root){
   }
   function show(){
     for(const button of root.querySelectorAll('nav button'))button.setAttribute('aria-pressed',String(button.dataset.money===tab));
-    const {campaigns,active_count,revenue,mode,subscriptions,grants,payments,audit}=packet;
+    closeBilling?.();
+    closeBilling=null;
+    if(tab==='billing'){
+      container.replaceChildren();
+      closeBilling=mountAdminBilling(container);
+      return;
+    }
+    const {campaigns,active_count,mode,subscriptions,grants,payments,audit}=packet;
     container.innerHTML=tab==='ads'?`<button type="button" class="primary" data-money="new">Новая кампания</button>
       ${campaigns.map(c=>`<article class="card"><h3>${esc(c.title)}</h3><p>${esc(c.advertiser)} · ${c.enabled?'Включена':'Выключена'}</p>
         <p>${esc(displayDate(c.starts_at))} — ${esc(displayDate(c.ends_at))}</p><p>Показы ${esc(c.impressions)} · переходы ${esc(c.clicks)}</p>
         <button type="button" data-money="edit" data-id="${esc(c.id)}">Редактировать</button></article>`).join('') || '<p>Кампаний пока нет.</p>'}`:
-      `<section class="card"><h3>Подписки</h3><p>Активных ${esc(active_count)} · поступления ${esc(revenue/100)} ₽</p>
+      `<section class="card"><h3>Подписки</h3><p>Активных ${esc(active_count)}</p>
         <p>Режим оплаты ${esc({off:'выключен',test:'тестовый',live:'рабочий'}[mode])}</p>
         ${subscriptions.map(s=>`<p>${esc(s.user_id)} · до ${esc(displayDate(s.expires_at))}</p>`).join('')}
         <form class="admin-form" data-money-form="grant" data-operation="${crypto.randomUUID()}"><label>UUID пользователя<input name="user_id" required></label>
           <label>Выдать до<input type="datetime-local" name="expires_at" required></label><button type="submit">Выдать Premium</button></form>
         <h4>Ручные выдачи</h4>${grants.map(g=>`<div class="admin-item">${esc(g.user_id)} · до ${esc(displayDate(g.expires_at))}
           ${g.revoked_at?' · отозвана':`<button type="button" data-money="revoke" data-id="${esc(g.id)}">Отозвать</button>`}</div>`).join('')}
-      </section><section class="card"><h3>Платежи</h3>${payments.map(p=>`<p>${esc(p.user_id)} · ${esc(paymentStatus[p.status])} · ${esc(p.amount/100)} ₽
-         · ${esc(displayDate(p.created_at))}${p.mode==='test'?' · тестовый':''}</p>`).join('')}</section>
+      </section><section class="card"><h3>Платежи</h3>${payments.map(p=>`<p>${esc(p.user_id)} · ${esc(paymentStatus[p.status])} · ${esc(money(p.amount))} · ${esc(planNames[p.plan]||'На месяц')}
+         · ${esc(displayDate(p.created_at))}${p.mode==='test'?' · тестовый':''}${p.refunded?` · возвращено ${esc(money(p.refunded))}`:''}</p>`).join('')}</section>
       <section class="card"><h3>Журнал действий</h3>${audit.map(a=>`<p>${esc(displayDate(a.created_at))} · ${esc(a.actor_id)} · ${esc(a.action)}
         · ${esc(a.target_id)}</p>`).join('')}</section>`;
     const rows=[campaigns,subscriptions,grants,payments,audit];
@@ -72,7 +80,7 @@ export function mountAdminMonetization(root){
     const {money,id}=button.dataset;
     button.disabled=true;
     try{
-      if(['ads','subscriptions'].includes(money)){tab=money;offset=0;editor.replaceChildren();await load();}
+      if(['ads','subscriptions','billing'].includes(money)){tab=money;offset=0;editor.replaceChildren();await load();}
       if(money==='new'||money==='edit')campaignForm(packet.campaigns.find(c=>c.id===id));
       if(money==='cancel')editor.replaceChildren();
       if(money==='next'||money==='prev'){offset=Math.max(0,offset+(money==='next'?30:-30));editor.replaceChildren();await load();}
@@ -112,5 +120,5 @@ export function mountAdminMonetization(root){
   }
   root.addEventListener('click',click);root.addEventListener('submit',submit);
   void load().catch(error=>{if(!closed)status.textContent=error.message;});
-  return ()=>{closed=true;root.removeEventListener('click',click);root.removeEventListener('submit',submit);};
+  return ()=>{closed=true;closeBilling?.();root.removeEventListener('click',click);root.removeEventListener('submit',submit);};
 }

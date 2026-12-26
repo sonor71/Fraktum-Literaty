@@ -19,7 +19,7 @@ const build = process.env.BUILD_ID || process.env.VERCEL_DEPLOYMENT_ID || '';
 if ((commit && !/^[a-f0-9]{40,64}$/.test(commit)) || (build && !/^[a-zA-Z0-9._-]{1,120}$/.test(build))) {
   throw new Error('Invalid build identity');
 }
-const buildInfo = {candidate:'0.28.0', acceptance:'candidate', commit:commit||null, id:build||null};
+const buildInfo = {candidate:'0.28.2', acceptance:'candidate', commit:commit||null, id:build||null};
 fs.writeFileSync(path.join(dist,'build-info.json'), JSON.stringify(buildInfo)+'\n');
 const index = fs.readFileSync(path.join(root,'index.html'), 'utf8');
 const identity = commit && build ? `v${buildInfo.candidate} · ${commit.slice(0,12)} · ${build}` : 'development';
