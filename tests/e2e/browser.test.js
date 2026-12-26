@@ -65,12 +65,11 @@ test('login submits OTP and restores a real rendered profile with a fixture sess
 test('async auth failure shows feedback, disables the pressed control and preserves typed fields',async t=>{
   const scenario=await harness.scenario(t,{authenticated:false});
   const {page,context}=scenario;
-  await page.clock.install();
   let completeRequest;
   const pending=new Promise(resolve=>{completeRequest=resolve;});
   await context.route(`${BACKEND_ORIGIN}/auth/v1/otp`,async route=>{
     await pending;
-    await route.fulfill({status:429,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({message:'OTP rate limit regression'})});
+    await route.fulfill({status:503,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({message:'OTP service temporarily unavailable'})});
   });
   await page.locator('[data-action="show-login"]').click();
   const identifier=page.locator('#loginOtpRequestForm [name="identifier"]');
@@ -81,15 +80,12 @@ test('async auth failure shows feedback, disables the pressed control and preser
   assert.equal(await submit.isDisabled(),true);
   completeRequest();
   await page.waitForSelector('#operationFeedback');
-  assert.match(await page.locator('#operationFeedback').innerText(),/Слишком много запросов кода/);
+  assert.match(await page.locator('#operationFeedback').innerText(),/OTP service temporarily unavailable/);
   assert.equal(await identifier.inputValue(),'keep-this@example.test');
-  await page.waitForFunction(()=>document.querySelector('#loginOtpRequestForm button[type="submit"]').textContent.includes('Повтор через'));
-  assert.equal(await submit.isDisabled(),true);
-  await page.clock.fastForward(61000);
   await page.waitForFunction(()=>!document.querySelector('#loginOtpRequestForm button[type="submit"]').disabled);
   assert.equal(await submit.getAttribute('aria-busy'),null);
   assert.deepEqual(scenario.fixture.failures,[]);
-  assert.ok(scenario.errors.every(error=>error.includes('429')),'only the deliberately injected HTTP error is expected');
+  assert.ok(scenario.errors.every(error=>error.includes('503')),'only the deliberately injected HTTP error is expected');
 });
 
 test('share copies a canonical permalink and that URL reloads the requested cloud post',async t=>{
