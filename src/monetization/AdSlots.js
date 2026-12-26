@@ -17,7 +17,7 @@ function availableSlots(page,section){
   return slots;
 }
 
-export function mountAds(page,section,actor){
+export function mountAds(page,section,actor,initial){
   if(!page||!actor||section==='create')return ()=>{};
   const wide=window.matchMedia('(min-width: 1280px)');
   const cards=new Map(),seen=new Set();
@@ -51,7 +51,9 @@ export function mountAds(page,section,actor){
     for(const key of cards.keys())if(!slots.has(key))remove(key);
     if(!slots.size)return;
     try{
-      const data=await rpc('lit_ad_slots',{p_section:section});
+      const cached=initial;
+      initial=null;
+      const data=cached||await rpc('lit_ad_slots',{p_section:section});
       if(stopped||generation!==request)return;
       const eligible=new Map(data.filter(item=>slots.has(item.placement)).map(item=>[item.placement,item]));
       for(const [placement,card] of cards)if(eligible.get(placement)?.id!==card.dataset.campaign)remove(placement);

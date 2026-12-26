@@ -50,6 +50,21 @@ test('ads stay outside Studio and disappear after a test payment',async t=>{
   assert.deepEqual(fixture.failures,[]);
 });
 
+test('a session that starts with Premium never loads the advertising module or images',async t=>{
+  const fixture=createBackendFixture();
+  fixture.premium={active:true,price:199,checkout_mode:'test',payments:[]};
+  const scenario=await harness.scenario(t,{viewport:{width:2560,height:1000},fixture});
+  const {page,errors}=scenario;
+  const status=page.waitForResponse(response=>response.url()===BACKEND_ORIGIN+'/rest/v1/rpc/lit_ad_slots');
+  await page.reload();
+  await status;
+  assert.equal(await page.locator('.ad-placement').count(),0);
+  assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').some(entry=>
+    entry.name.includes('/monetization/AdSlots.js')||entry.name.includes('/lit-ad-banners/'))),false);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(fixture.failures,[]);
+});
+
 test('authorized staff upload and save an advertising campaign',async t=>{
   const fixture=createBackendFixture();
   fixture.monetizationAdmin=true;

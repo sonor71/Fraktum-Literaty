@@ -1,4 +1,3 @@
-import {mountAds} from './monetization/AdSlots.js';
 import {mountPremium} from './monetization/Premium.js';
 import {fetchIssuedIce} from './webrtc-config.js';
 import {mountAdministration} from './administration/AdminWorkspace.js';
@@ -179,7 +178,35 @@ function attachCommunity(){
 let closeAds=()=>{},closePremium=()=>{};
 function attachAds(){
   closeAds();
-  closeAds=mountAds(app.querySelector('.page'),state.ui.page,state.user?.id);
+  const page=app.querySelector('.page');
+  const section=state.ui.page,actor=state.user?.id;
+  if(!page||!actor||section==='create')return;
+  const wide=window.matchMedia('(min-width: 1280px)');
+  let stopped=false,loaded=false,inFlight=false,unmount=()=>{};
+  async function check(){
+    if(stopped||loaded||inFlight||!wide.matches)return;
+    inFlight=true;
+    try{
+      const eligible=await rpc('lit_ad_slots',{p_section:section});
+      if(stopped||!wide.matches||!eligible?.length)return;
+      const {mountAds}=await import('./monetization/AdSlots.js');
+      if(!stopped){
+        loaded=true;
+        unmount=mountAds(page,section,actor,eligible);
+      }
+    }catch{
+      // Ads are optional, including while a deployment is upgrading its schema.
+    }finally{inFlight=false;}
+  }
+  wide.addEventListener('change',check);
+  const poll=setInterval(check,30000);
+  closeAds=()=>{
+    stopped=true;
+    clearInterval(poll);
+    wide.removeEventListener('change',check);
+    unmount();
+  };
+  void check();
 }
 function render(){
   closeAds();
