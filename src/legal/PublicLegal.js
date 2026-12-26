@@ -22,7 +22,7 @@ export function renderPublicLegal(root,key,publication={}){
   if(key==='requisites')content=requisites(publication.merchant);
   else if(key==='support'){
     content=`<p><a href="/#/assistance">Открыть обращения в личном кабинете</a></p>
-      ${publication.merchant?`<p>Электронная почта поддержки и обращений по оплате ${mailLink(publication.merchant.email)}</p>`:''}`;
+      ${publication.merchant?.supportByEmail?`<p>Электронная почта поддержки и обращений по оплате ${mailLink(publication.merchant.email)}</p>`:''}`;
   }else if(document){
     content=`<p class="muted">Редакция ${esc(document.version)}</p><div class="legal-text">${esc(document.text)}</div>`;
   }else content='<p>Утверждённая редакция документа пока не опубликована.</p>';

@@ -30,6 +30,10 @@ test('runtime includes only individually approved legal material and explicit pu
   assert.equal(approvedCheckoutVersion(approved),'2026.1');
   assert.deepEqual(Object.keys(approved.merchant),['name','inn','email','phone']);
 
+  merchant.supportByEmail=true;
+  await save();
+  assert.equal(loadLegalPublication(filename).merchant.supportByEmail,true);
+
   merchant.passport='never public';
   await save();
   assert.throws(()=>loadLegalPublication(filename),/Invalid approved public merchant details/);

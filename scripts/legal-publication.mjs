@@ -11,14 +11,16 @@ function requiredText(value,min,max){
 
 function readMerchant(merchant){
   if(!merchant?.approved)return undefined;
-  if(!exactKeys(merchant,['approved','name','inn','npdConfirmed','email','phone'])||merchant.approved!==true||
-    merchant.npdConfirmed!==true||!requiredText(merchant.name,3,200)||/[<>\r\n]/.test(merchant.name)||
+  if(!exactKeys(merchant,['approved','name','inn','npdConfirmed','email','phone','supportByEmail'])||merchant.approved!==true||
+    merchant.npdConfirmed!==true||
+    (merchant.supportByEmail!==undefined&&typeof merchant.supportByEmail!=='boolean')||!requiredText(merchant.name,3,200)||/[<>\r\n]/.test(merchant.name)||
     typeof merchant.inn!=='string'||!/^\d{12}$/.test(merchant.inn)||
     typeof merchant.email!=='string'||merchant.email.length>254||!/^[a-z\d._%+-]+@[a-z\d.-]+\.[a-z]{2,}$/i.test(merchant.email)||
     typeof merchant.phone!=='string'||!/^\+[1-9]\d{7,14}$/.test(merchant.phone)){
     throw new Error('Invalid approved public merchant details');
   }
-  return {name:merchant.name.trim(),inn:merchant.inn,email:merchant.email,phone:merchant.phone};
+  return {name:merchant.name.trim(),inn:merchant.inn,email:merchant.email,phone:merchant.phone,
+    ...(merchant.supportByEmail?{supportByEmail:true}:{})};
 }
 
 export function loadLegalPublication(filename){
