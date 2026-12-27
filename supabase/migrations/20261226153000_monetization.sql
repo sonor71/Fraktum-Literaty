@@ -250,9 +250,12 @@ begin
 end
 $$;
 
--- Server credentials for the payment bridge are provisioned separately.
+-- Managed databases may permit application DDL without granting CREATEROLE.
+-- In that case install the OFF-mode schema without exposing payment functions.
 do $$begin
-  if not exists(select from pg_roles where rolname='lit_billing_service') then
+  if to_regrole('lit_billing_service') is null and exists(
+    select 1 from pg_roles where rolname=current_user and (rolsuper or rolcreaterole)
+  ) then
     create role lit_billing_service nologin;
   end if;
 end$$;
@@ -281,7 +284,11 @@ revoke all on function lit_private.premium_until(uuid),lit_private.premium_settl
 grant execute on function public.lit_premium(text,uuid),public.lit_ad_slots(text),public.lit_ad_event(uuid,text,text,text),
   public.lit_monetization_admin(text,jsonb,uuid) to authenticated;
 grant execute on function lit_private.ad_banner_view(text),lit_private.ad_staff() to anon,authenticated;
-grant usage on schema lit_private to lit_billing_service;
-grant execute on function lit_private.billing_start(uuid,uuid),lit_private.billing_paid(uuid,text,integer,text) to lit_billing_service;
+do $$begin
+  if to_regrole('lit_billing_service') is not null then
+    grant usage on schema lit_private to lit_billing_service;
+    grant execute on function lit_private.billing_start(uuid,uuid),lit_private.billing_paid(uuid,text,integer,text) to lit_billing_service;
+  end if;
+end$$;
 notify pgrst,'reload schema';
 commit;

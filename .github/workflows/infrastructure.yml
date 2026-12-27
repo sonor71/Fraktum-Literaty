@@ -67,6 +67,8 @@ jobs:
           docker build --target services -f infra/self-host/Dockerfile -t "$REGISTRY-services:$GITHUB_SHA" .
           docker run --rm "$REGISTRY-web:$GITHUB_SHA" nginx -t
           docker run --rm --entrypoint node "$REGISTRY-services:$GITHUB_SHA" --check server/infrastructure/worker.mjs
+          docker run --rm --entrypoint node "$REGISTRY-services:$GITHUB_SHA" --input-type=module \
+            -e "import { loadLegalPublication } from './scripts/legal-publication.mjs'; if (Object.keys(loadLegalPublication('').documents).length) process.exitCode = 1;"
       - name: Smoke-test a clean core stack and local numeric email OTP
         if: github.event_name == 'pull_request'
         env:
