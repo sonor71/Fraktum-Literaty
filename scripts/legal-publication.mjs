@@ -23,12 +23,11 @@ function readMerchant(merchant){
     ...(merchant.supportByEmail?{supportByEmail:true}:{})};
 }
 
-export function loadLegalPublication(filename){
-  if(!filename)return {documents:{}};
-  if(fs.statSync(filename).size>600_000)throw new Error('Legal publication file is too large');
+function parseLegalPublication(value,sourceName){
+  if(Buffer.byteLength(value,'utf8')>600_000)throw new Error(sourceName+' is too large');
   let source;
-  try{source=JSON.parse(fs.readFileSync(filename,'utf8'));}
-  catch{throw new Error('Invalid legal publication file');}
+  try{source=JSON.parse(value);}
+  catch{throw new Error('Invalid JSON in '+sourceName);}
   if(!exactKeys(source,['merchant','documents'])||
     !exactKeys(source.documents??{},Object.keys(legalDocuments)))throw new Error('Unknown legal publication field');
   const merchant=readMerchant(source.merchant);
@@ -44,6 +43,13 @@ export function loadLegalPublication(filename){
     documents[key]={version:entry.version,text:entry.text};
   }
   return {merchant,documents};
+}
+
+export function loadLegalPublication(filename,{json}={}){
+  if(json?.trim())return parseLegalPublication(json,'LIT_PUBLIC_LEGAL_JSON');
+  if(!filename)return {documents:{}};
+  if(fs.statSync(filename).size>600_000)throw new Error('Legal publication file is too large');
+  return parseLegalPublication(fs.readFileSync(filename,'utf8'),'LIT_PUBLIC_LEGAL_FILE');
 }
 
 export function approvedCheckoutVersion(publication){

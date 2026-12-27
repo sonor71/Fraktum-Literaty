@@ -35,7 +35,11 @@ const billingMode=(env.BILLING_MODE||'off').toLowerCase();
 if(!['off','test','live'].includes(billingMode))throw new Error('Invalid BILLING_MODE');
 let legalVersion=null;
 if(billingMode==='live'){
-  try{legalVersion=approvedCheckoutVersion(loadLegalPublication(env.LIT_PUBLIC_LEGAL_FILE));}
+  try{
+    legalVersion=approvedCheckoutVersion(loadLegalPublication(env.LIT_PUBLIC_LEGAL_FILE,{
+      json:env.LIT_PUBLIC_LEGAL_JSON
+    }));
+  }
   catch{console.error('Billing: approved legal configuration unavailable');}
 }
 const billingEnabled=billingMode==='test'&&env.BILLING_TEST_ALLOWED==='true'||
