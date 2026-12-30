@@ -1040,12 +1040,14 @@ button[aria-busy="true"]::after{content:' …'}
 .premium-plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
 .premium-plan,.premium-confirm{display:grid;align-content:start;gap:8px;min-width:0}
 .premium-plan h3,.premium-plan p{margin:0}
+.premium-plan button{width:100%;margin-top:4px}
+.premium-plan button:disabled{opacity:.6;cursor:not-allowed}
+[data-premium] [data-premium-status]:empty{display:none}
 .premium-plan-label,.premium-price{color:#e5ba72}
 .premium-price{font-size:1.55rem;font-weight:700}
-.premium-confirm,.premium-terms{margin:12px 0}
+.premium-confirm{margin:12px 0}
 .premium-confirm label{display:block}
 .premium-confirm input{width:auto}
-.premium-terms p{white-space:pre-wrap;overflow-wrap:anywhere}
 
 .legal-footer{margin:0 auto;width:min(100%,1500px);padding:18px clamp(16px,4vw,36px);border-top:1px solid var(--line);font-size:.875rem}
 .legal-footer nav{display:flex;flex-wrap:wrap;gap:12px 20px}

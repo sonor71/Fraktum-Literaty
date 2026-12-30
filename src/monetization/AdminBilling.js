@@ -25,11 +25,10 @@ export function mountAdminBilling(root){
     const healthy=report.worker_at&&Date.now()-new Date(report.worker_at)<120000&&report.mode===report.worker_mode;
     const metrics=(labels,format)=>Object.entries(labels).map(([field,label])=>
       `<dt>${esc(label)}</dt><dd>${esc(format(report[field]??0))}</dd>`).join('');
-    details.innerHTML=`<section class="card"><h3>ЮKassa и Billing Worker</h3>
+    details.innerHTML=`<section class="card"><h3>Prodamus</h3>
       <p>Режим ${esc({off:'выключен',test:'тестовый',live:'рабочий'}[report.mode]||'—')}</p>
-      <p>${healthy?'Worker подключён':'Нет свежего отчёта Worker'} · ${esc(displayDate(report.worker_at))}</p>
-      <p>Магазин ${healthy&&report.provider_ready?'проверен через API':'не подтверждён'}</p>
-      <p>Автопродление ${report.recurring_ready&&healthy?'доступно':'недоступно'}</p>
+      <p>${healthy?'Сервис оплаты подключён':'Нет свежего сигнала от сервиса оплаты'} · ${esc(displayDate(report.worker_at))}</p>
+      <p>Магазин ${healthy&&report.provider_ready?'настроен в сервисе':'не подтверждён'}</p>
       ${report.worker_error?`<p>Ошибка сверки ${esc(report.worker_error)}</p>`:''}</section>
       <section class="card"><h3>Подписки и платежи</h3><dl>${metrics(counts,String)}</dl></section>
       <section class="card"><h3>Фактические поступления за период</h3><dl>${metrics(Object.fromEntries(Object.entries(amounts).slice(0,4)),money)}</dl></section>
