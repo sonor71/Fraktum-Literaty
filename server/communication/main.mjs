@@ -8,7 +8,7 @@ import {VoiceStore} from './VoiceStore.js';
 import {livekitMedia,VoiceService} from './VoiceService.js';
 import {communicationHandler} from './http.js';
 import {createTurnIssuer} from './turn.js';
-import {yooKassaBilling,yooKassaClient,yooKassaHandler} from '../monetization/YooKassa.js';
+import {prodamusClient,prodamusHandler} from '../monetization/Prodamus.js';
 
 const env=loadEnvironment(process.cwd());
 for(const key of ['VOICE_DATABASE_URL','VITE_SUPABASE_URL','VITE_SUPABASE_PUBLISHABLE_KEY',
@@ -43,23 +43,29 @@ if(billingMode==='live'){
   catch{console.error('Billing: approved legal configuration unavailable');}
 }
 const billingEnabled=billingMode==='test'&&env.BILLING_TEST_ALLOWED==='true'||
-  billingMode==='live'&&legalVersion&&env.BILLING_LIVE_APPROVED==='true'&&env.YOOKASSA_RECEIPTS_CONFIRMED==='true';
+  billingMode==='live'&&legalVersion&&env.BILLING_LIVE_APPROVED==='true'&&env.PRODAMUS_RECEIPTS_CONFIRMED==='true';
 const billingPool=billingEnabled&&env.BILLING_DATABASE_URL?new pg.Pool({connectionString:env.BILLING_DATABASE_URL,max:4,
   connectionTimeoutMillis:5000,statement_timeout:5000}):null;
-const returnUrl=env.YOOKASSA_RETURN_URL||origin+'/#/premium';
-if(billingPool&&new URL(returnUrl).origin!==origin)throw new Error('YooKassa return URL must use the site origin');
-const shopPrefix=billingMode==='test'?'YOOKASSA_TEST_':'YOOKASSA_LIVE_';
-const recurring=env.BILLING_RECURRING==='true';
-const billing=billingPool?yooKassaBilling({pool:billingPool,mode:billingMode,recurring,legalVersion,
-  client:yooKassaClient({shop:env[shopPrefix+'SHOP_ID'],secret:env[shopPrefix+'SECRET_KEY'],returnUrl})}):null;
-const billingHttp=billing?yooKassaHandler({billing,authenticate,origin}):null;
+const shopPrefix=billingMode==='test'?'PRODAMUS_TEST_':'PRODAMUS_LIVE_';
+let billingHttp=null;
+if(billingPool){
+  try{
+    if(env.PRODAMUS_TEST_FORM_URL&&env.PRODAMUS_LIVE_FORM_URL&&
+      new URL(env.PRODAMUS_TEST_FORM_URL).hostname===new URL(env.PRODAMUS_LIVE_FORM_URL).hostname){
+      throw new Error('Production and demo forms must be separate');
+    }
+    const client=prodamusClient({mode:billingMode,formUrl:env[shopPrefix+'FORM_URL'],secret:env[shopPrefix+'SECRET_KEY'],
+      webhookSecret:env[shopPrefix+'WEBHOOK_SECRET']||undefined,sys:env[shopPrefix+'SYS'],returnUrl:origin+'/#/premium'});
+    billingHttp=prodamusHandler({pool:billingPool,mode:billingMode,client,authenticate,origin,legalVersion});
+  }catch{console.error('Billing: Prodamus configuration unavailable');}
+}
 let billingRun=null;
 function tickBilling(){
-  if(!billing||billingRun)return;
-  billingRun=billing.tick().catch(error=>console.error('Billing worker:',error.code||error.name)).finally(()=>{billingRun=null;});
+  if(!billingHttp||billingRun)return;
+  billingRun=billingPool.query('select lit_private.prodamus_runtime($1,$2)',[billingMode,legalVersion]).catch(error=>console.error('Billing worker:',error.code||error.name)).finally(()=>{billingRun=null;});
 }
 const workerInterval=Math.max(15,Math.min(60,Number(env.BILLING_WORKER_INTERVAL_SECONDS)||30));
-const billingTimer=billing&&setInterval(tickBilling,workerInterval*1000).unref();
+const billingTimer=billingHttp&&setInterval(tickBilling,workerInterval*1000).unref();
 tickBilling();
 const server=http.createServer({requestTimeout:12000},(request,response)=>{
   if(request.method==='GET'&&request.url==='/healthz'){

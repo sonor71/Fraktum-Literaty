@@ -10,7 +10,7 @@ test.after(async()=>harness?.close());
 test('ads stay outside Studio; verified test payments never grant paid access',async t=>{
   const fixture=createBackendFixture();
   const imagePath=USER_ID+'/2b119e19-fe69-460b-b8a4-c86c965d6b73.png';
-  fixture.premium={active:false,checkout_mode:'test',payments:[],recurring_ready:true,
+  fixture.premium={active:false,checkout_mode:'test',provider:'prodamus',payments:[],
     terms:{version:'sandbox-1',body:'Условия тестового магазина'}};
   fixture.ads=['left','home-recommendations','home-progress'].map((placement,index)=>({
     id:'c'+index,title:'Литературный фестиваль',advertiser:'Организатор',destination:'https://example.test/books',
@@ -50,15 +50,55 @@ test('ads stay outside Studio; verified test payments never grant paid access',a
     assert.ok(await page.locator('.premium-plan').last().evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth));
   }
   await page.locator('[data-plan=annual]').click();
-  assert.equal(await page.locator('.premium-confirm [name=recurring]').isChecked(),false);
+  await page.locator('.premium-confirm').getByText(/Без автопродления/).waitFor();
+  assert.equal(await page.locator('.premium-confirm [name=recurring]').count(),0);
   await page.locator('.premium-confirm [name=terms]').check();
   await page.getByRole('button',{name:'Перейти к оплате'}).click();
   await page.getByText(/Оплачен.*тестовый/).waitFor();
   await page.getByText('Premium неактивен',{exact:true}).waitFor();
-  assert.deepEqual(checkout,{order:checkout.order,plan:'annual',version:1,terms:'sandbox-1',recurring:false});
+  assert.deepEqual(checkout,{order:checkout.order,plan:'annual',version:1,terms:'sandbox-1',accepted:true});
   assert.equal(Object.hasOwn(checkout,'amount'),false);
   assert.deepEqual(errors,[]);
   assert.deepEqual(fixture.failures,[]);
+});
+
+test('unavailable checkout keeps four disabled purchase buttons on desktop and phone',async t=>{
+  const fixture=createBackendFixture();
+  const {page}=await harness.scenario(t,{fixture,path:'/#/premium'});
+  const buttons=page.getByRole('button',{name:'Подключить Premium'});
+  for(const viewport of [{width:1280,height:900},{width:375,height:812}]){
+    await page.setViewportSize(viewport);
+    await page.getByText('Оплата временно недоступна.',{exact:true}).waitFor();
+    assert.equal(await buttons.count(),4);
+    for(const button of await buttons.all())assert.ok(await button.isDisabled());
+    assert.match(await page.locator('.premium-plans').innerText(),/199\s*₽[\s\S]*799\s*₽[\s\S]*1\s*399\s*₽[\s\S]*2\s*499\s*₽/);
+    assert.ok(await page.locator('.premium-plan').last().evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth));
+  }
+});
+
+test('an unsuccessful checkout preserves the active expiry and offers the pending payment',async t=>{
+  const fixture=createBackendFixture();
+  const expires=new Date(Date.now()+86400000).toISOString();
+  fixture.premium={active:true,expires_at:expires,checkout_mode:'test',provider:'prodamus',payments:[],
+    terms:{version:'sandbox-1',body:'Условия тестового магазина'}};
+  const {page,context}=await harness.scenario(t,{fixture,path:'/#/premium',viewport:{width:390,height:844}});
+  await context.route(BACKEND_ORIGIN+'/v1/billing/checkout',async route=>{
+    const headers={'access-control-allow-origin':'*','access-control-allow-methods':'POST,OPTIONS','access-control-allow-headers':'*'};
+    if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const {order}=route.request().postDataJSON();
+    fixture.premium.pending_order={id:order,resumable:true};
+    fixture.premium.payments.push({id:order,plan:'monthly',mode:'test',amount:19900,status:'pending'});
+    return route.fulfill({status:502,json:{error:'billing'},headers});
+  });
+  const button=page.getByRole('button',{name:'Продлить Premium'}).first();
+  await button.click();
+  const form=page.locator('.premium-confirm');
+  await form.locator('[name=terms]').check();
+  await form.getByRole('button',{name:'Перейти к оплате'}).click();
+  await page.getByText('Не удалось открыть страницу оплаты. Проверьте историю платежей.').waitFor();
+  await page.getByText(new Date(expires).toLocaleString('ru-RU'),{exact:true}).waitFor();
+  assert.ok(await button.isDisabled());
+  assert.ok(await page.getByRole('button',{name:'Открыть незавершённый платёж'}).isEnabled());
 });
 
 test('a session that starts with Premium never loads the advertising module or images',async t=>{

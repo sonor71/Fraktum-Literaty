@@ -28,7 +28,8 @@ test('managed Studio operator installs Premium in OFF mode without CREATEROLE',a
         '20261226153000_monetization',
         '20261226153100_studio_asset_history',
         '20261226153200_yookassa',
-        '20261226153300_billing_legal_publication'
+        '20261226153300_billing_legal_publication',
+        '20261230120000_prodamus_one_time'
       ])await sql.exec(await migration(revision));
     }catch(error){
       await sql.exec('rollback');
@@ -51,6 +52,10 @@ test('managed Studio operator installs Premium in OFF mode without CREATEROLE',a
     const {result}=(await sql.query("select public.lit_subscription('status') as result")).rows[0];
     assert.equal(result.checkout_mode,'off');
     assert.equal(result.plans.length,4);
-    await assert.rejects(sql.query("select lit_private.yk_release_runtime('live',true,true,null,null)"),{code:'42501'});
+    assert.equal(result.recurring,undefined);
   });
+  await assert.rejects(db.acting(reader,sql=>sql.query(
+    "select lit_private.prodamus_runtime('live',null)")),{code:'42501'});
+  await assert.rejects(db.acting(reader,sql=>sql.query(
+    "select lit_private.yk_release_runtime('live',true,true,null,null)")),{code:'42501'});
 });
