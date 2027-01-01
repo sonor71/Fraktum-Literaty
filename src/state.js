@@ -3,6 +3,7 @@ import {durableImageUrl,normalizeMediaObject,normalizePageMedia} from './editor/
 import {hasLegacyRecovery,preserveLegacyImage} from './editor/LegacyMediaRecovery.js';
 import {assertPersistableDocument} from './editor/Serialization.js';
 const KEY='d20-platform-v4';
+let persistenceKey=KEY;
 
 function textToHtml(text){
   return String(text||'').split(/\n\n+/).map(p=>`<p>${p.replace(/[&<>]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]))}</p>`).join('') || '<p><br></p>';
@@ -120,9 +121,9 @@ function baseState(){
   };
 }
 
-export function loadState(){
+export function loadState(key=KEY){
   try{
-    const raw=localStorage.getItem(KEY);
+    const raw=localStorage.getItem(key);
     if(!raw) return baseState();
     const saved=JSON.parse(raw);
     const base=baseState();
@@ -157,11 +158,22 @@ export function loadState(){
 export let state=loadState();
 
 export function clearAccountState(){
+  persistenceKey=KEY;
   state={...baseState(),collaborationAvailable:state.collaborationAvailable};
 }
 export function restoreAccountState(actor){
-  const cached=loadState();
-  if(cached.user?.id!==actor)return;
+  const previous=loadState();
+  const foreign=Boolean(previous.user&&previous.user.id!==actor)||
+    previous.legacyWorks.some(work=>work.authorId&&work.authorId!==actor);
+  persistenceKey=foreign?`${KEY}:${actor}`:KEY;
+  const cached=foreign?loadState(persistenceKey):previous;
+  if(cached.user?.id!==actor){
+    // Preserve the shared legacy snapshot and import only the verified owner's drafts.
+    state.legacyWorks=previous.legacyWorks.filter(work=>work.authorId===actor);
+    const selected=previous.ui.selectedStudioWorkId;
+    if(state.legacyWorks.some(work=>work.id===selected))state.ui.selectedStudioWorkId=selected;
+    return;
+  }
   state={...cached,catalogs:state.catalogs,collaborationAvailable:state.collaborationAvailable,ui:{...state.ui}};
 }
 
@@ -173,7 +185,7 @@ export function save(){
   copy.ui.modal=null; copy.ui.toast=null; copy.ui.selectedQuote='';
   try{
     assertPersistableDocument(copy.works);
-    localStorage.setItem(KEY,JSON.stringify(copy));
+    localStorage.setItem(persistenceKey,JSON.stringify(copy));
   }catch(error){state.cloud.error=error.message;}
 }
 

@@ -3167,7 +3167,10 @@ async function bootstrap(){
     try{
       const profile=await getMyProfile();
       if(profile){
-        if(state.user?.id!==auth.user.id)clearAccountState();
+        if(state.user?.id!==auth.user.id){
+          clearAccountState();
+          restoreAccountState(auth.user.id);
+        }
         const user=cloudUserFrom(profile,auth.user,state.user?.id===auth.user.id?state.user:{});
         await refreshIdentityData(user);
         await refreshAdministrationAccess(user);
