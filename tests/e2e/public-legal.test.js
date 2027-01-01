@@ -11,7 +11,7 @@ test('guest opens each legal URL directly and follows footer links without an Au
     documents:Object.fromEntries(Object.keys(documents).map(path=>[path,{approved:true,version:'fixture-1',
       text:'Тестовый текст <img src="/should-not-load" onerror="alert(1)">'}]))
   });
-  const harness=await createBrowserHarness({environment:{LIT_PUBLIC_LEGAL_JSON:publication,LIT_PUBLIC_LEGAL_FILE:''}});
+  const harness=await createBrowserHarness({environment:{LIT_PUBLIC_LEGAL_JSON:publication,LIT_PUBLIC_LEGAL_FILE:'',VITE_ENABLE_PREMIUM:'true'}});
   t.after(()=>harness.close());
   const context=await harness.browser.newContext({viewport:{width:360,height:800},isMobile:true,hasTouch:true});
   const page=await context.newPage();

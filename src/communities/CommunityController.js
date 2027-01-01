@@ -19,7 +19,8 @@ const confirmation={
   cancel:'Отменить событие?',unlink:'Убрать связь с рукописью?'
 };
 
-export function mountCommunity(root,api,{navigate,platformWorks,verified=false,onVoiceJoin}){
+export function mountCommunity(root,api,{navigate,platformWorks,verified=false,onVoiceJoin,requireLogin}){
+  const guest=!api.actor;
   const {address,section='overview',entry,reply,portal}=root.dataset;
   if(portal)return mountBotPortal(root,api);
   const directory=!address;
@@ -66,13 +67,14 @@ export function mountCommunity(root,api,{navigate,platformWorks,verified=false,o
         next=await api.list(catalog);
         if(disposed||revision!==loadRevision)return;
         data=next;
-        head.innerHTML=catalogue(catalog,data);
+        head.innerHTML=catalogue(catalog,data,{guest});
         void api.images(head,assetCache);
         status();
         return;
       }
       const current=await api.get(address);
       if(disposed||revision!==loadRevision)return;
+      if(!current){head.replaceChildren();body.innerHTML=clubEmpty('Сообщество недоступно.');status();return;}
       club=current;root.dataset.format=club.format||'community';renderHead();
       if(!visibility(club,section)){
         body.innerHTML=clubEmpty('Раздел недоступен для текущей роли.');
@@ -247,6 +249,10 @@ export function mountCommunity(root,api,{navigate,platformWorks,verified=false,o
     const control=event.target.closest('[data-club-action]');
     if(!control||control.disabled)return;
     const {clubAction:action,id,kind}=control.dataset;
+    if(guest){
+      const browsable=['catalog-format','catalog-tab','page-prev','page-next','open-replies','reply-page'];
+      if(!browsable.includes(action)){requireLogin?.();return;}
+    }
     const containingId=control.closest('[data-club-entry]')?.dataset.clubEntry;
     control.disabled=true;
     try{
@@ -366,6 +372,7 @@ export function mountCommunity(root,api,{navigate,platformWorks,verified=false,o
     const form=event.target.closest('[data-club-form]');
     if(!form)return;
     event.preventDefault();
+    if(guest&&!['catalog','feed-filter'].includes(form.dataset.clubForm)){requireLogin?.();return;}
     const submitter=event.submitter||form.querySelector('button[type=submit]');
     if(submitter?.disabled)return;
     if(submitter)submitter.disabled=true;

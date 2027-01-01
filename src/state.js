@@ -156,7 +156,17 @@ export function loadState(){
 
 export let state=loadState();
 
+export function clearAccountState(){
+  state={...baseState(),collaborationAvailable:state.collaborationAvailable};
+}
+export function restoreAccountState(actor){
+  const cached=loadState();
+  if(cached.user?.id!==actor)return;
+  state={...cached,catalogs:state.catalogs,collaborationAvailable:state.collaborationAvailable,ui:{...state.ui}};
+}
+
 export function save(){
+  if(!state.user?.id)return;
   if(hasLegacyRecovery(state.legacyWorks)){state.cloud.error='Восстановите старые изображения в облако. Исходный снимок на устройстве сохранён.';return;}
   const {studioWorks, ...persisted}=state;
   const copy=structuredClone(persisted);

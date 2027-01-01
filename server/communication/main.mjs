@@ -31,7 +31,7 @@ const voiceHandler=communicationHandler({voice,authenticate,origin,report,issueT
 const botPool=env.BOT_DATABASE_URL?new pg.Pool({connectionString:env.BOT_DATABASE_URL,max:8,
   connectionTimeoutMillis:5000,statement_timeout:5000}):null;
 const bots=botPool?botApi(botDatabase(botPool)):null;
-const billingMode=(env.BILLING_MODE||'off').toLowerCase();
+const billingMode=env.LIT_ENABLE_PAYMENT_CHECKOUT==='true'?(env.BILLING_MODE||'off').toLowerCase():'off';
 if(!['off','test','live'].includes(billingMode))throw new Error('Invalid BILLING_MODE');
 let legalVersion=null;
 if(billingMode==='live'){

@@ -60,6 +60,31 @@ export function createBackendFixture({posts=true,profile=PROFILE}={}){
     }
     if(url.pathname.startsWith('/rest/v1/rpc/')){
       const rpc=url.pathname.split('/').at(-1);
+      if(rpc==='lit_guest_read'){
+        if(request.headers().authorization)return reply({message:'Unexpected session on public request'},403);
+        const {id,author,slug,query}=body.p_data;
+        const profiles=tables.lit_profiles;
+        const works=tables.lit_works.filter(w=>w.status==='published'&&(!author||w.author_id===author)&&
+          (!query||String(w.title).toLowerCase().includes(query.toLowerCase()))).flatMap(w=>{
+          const v=tables.lit_work_versions.filter(v=>v.work_id===w.id&&v.published_at).at(-1);
+          const p=profiles.find(p=>p.id===w.author_id);
+          return v?[{...w,title:v.title,version_id:v.id,version_no:v.version_no,published_at:v.published_at,text_length:v.plain_text.length,
+            username:p?.username,nickname:p?.nickname,plain_text:v.plain_text,content:v.content}]:[];
+        });
+        const posts=tables.lit_posts.filter(p=>p.visibility==='public').map(p=>({...p,username:'regression',nickname:'Regression Author',
+          likes:0,comments:0,media:[]}));
+        const data={
+          feed:posts,post:posts.find(p=>p.id===id)??null,
+          works,work:works.find(w=>w.id===id)??null,
+          profiles:profiles.filter(p=>query&&p.nickname.toLowerCase().includes(query.toLowerCase())),
+          profile:profiles.find(p=>p.username===slug)??null,reviews:[],genres:tables.lit_genres,
+          comments:tables.lit_comments.filter(c=>c.post_id===id&&posts.some(p=>p.id===id)),
+          clubs:fixture.publicClubs||[],club:fixture.publicClubs?.find(c=>c.slug===slug)??null,
+          'wiki-list':{categories:[],articles:fixture.publicArticles||[]},
+          'wiki-read':fixture.publicArticles?.find(a=>a.slug===slug)??null
+        };
+        return reply(data[body.p_kind]??null);
+      }
       if(rpc==='lit_create_studio_checkpoint'){
         const draft=tables.lit_studio_drafts.find(row=>row.id===body.p_draft&&row.author_id===fixture.session.user.id);
         if(!draft)return reply({message:'Draft unavailable'},403);
@@ -243,7 +268,7 @@ export async function createBrowserHarness({environment={},port:requestedPort}={
       page.on('pageerror',error=>errors.push(error.message));
       page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
       await page.goto(`${baseURL}${path}`);
-      await page.waitForSelector(authenticated?'.app-shell,.app-layout,.sidebar':'.onboard-card');
+      await page.waitForSelector(authenticated?'.app-shell:not(.guest-shell),.app-layout':'.guest-shell');
       return {page,context,fixture,errors,baseURL};
     }
   };

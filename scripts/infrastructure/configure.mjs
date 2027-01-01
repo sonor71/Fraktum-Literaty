@@ -84,6 +84,7 @@ await mkdir(legalDir,{mode:0o755,recursive:true});
 const legalFile=legalDir+'/publication.json';
 const runtime=createRuntimeConfig({VITE_SUPABASE_URL:site.origin,VITE_SUPABASE_PUBLISHABLE_KEY:env.ANON_KEY,
   VITE_COLLABORATION_URL:collab,VITE_COMMUNICATION_URL:site.origin,VITE_RTC_INDEPENDENT:'true',
+  VITE_ENABLE_PREMIUM:env.VITE_ENABLE_PREMIUM,VITE_ENABLE_ADS:env.VITE_ENABLE_ADS,
   LIT_PUBLIC_LEGAL_FILE:existsSync(legalFile)?legalFile:''});
 await put(deploy+'/public/runtime-config.js',serializeRuntimeConfig(runtime),0o644);
 const rtcConfig=production?`  node_ip: ${args.ip}\n`:'  node_ip: 127.0.0.1\n';

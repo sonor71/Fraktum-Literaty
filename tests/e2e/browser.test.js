@@ -27,23 +27,25 @@ test('browser executes registration, OTP, session restore and logout against HTT
   fixture.tables.lit_profiles=[];
   const scenario=await harness.scenario(t,{authenticated:false,fixture});
   const {page}=scenario;
+  await page.locator('.menu-toggle').click();
+  await page.getByRole('button',{name:'Зарегистрироваться',exact:true}).click();
   await page.locator('[data-action="choose-role"][data-role="reader"]').click();
   for(const [name,value] of Object.entries({nickname:'New Reader',username:'new-reader',firstName:'New',lastName:'Reader',identifier:'new-reader@example.test'}))await page.locator(`#registrationOtpRequestForm [name="${name}"]`).fill(value);
   await page.locator('#registrationOtpRequestForm button[type="submit"]').click();
   await page.locator('#otpVerifyForm [name="token"]').fill('123456');
   await page.locator('#otpVerifyForm button[type="submit"]').click();
-  await page.waitForSelector('.app-shell');
+  await page.waitForSelector('.app-shell:not(.guest-shell)');
   assert.ok(fixture.requests.some(request=>request.pathname==='/auth/v1/otp'&&request.body.create_user===true));
   assert.ok(fixture.requests.some(request=>request.pathname==='/auth/v1/verify'&&request.body.token==='123456'));
   assert.ok(fixture.tables.lit_profiles.some(profile=>profile.username==='new-reader'));
   await page.reload();
-  await page.waitForSelector('.app-shell');
+  await page.waitForSelector('.app-shell:not(.guest-shell)');
   await page.locator('[data-action="cloud-logout"]').click();
-  await page.waitForSelector('#loginOtpRequestForm');
+  await page.waitForSelector('.guest-shell');
   assert.equal(await page.evaluate(()=>localStorage.getItem('fraktum-literary-session:https://e2e.supabase.co')),null);
   await page.reload();
-  await page.waitForSelector('.onboard-card');
-  assert.equal(await page.locator('.app-shell').count(),0);
+  await page.waitForSelector('.guest-shell');
+  assert.equal(await page.locator('.onboard-card').count(),0);
   assertClean(scenario);
 });
 
@@ -55,7 +57,7 @@ test('login submits OTP and restores a real rendered profile with a fixture sess
   await page.locator('#loginOtpRequestForm button[type="submit"]').click();
   await page.locator('#otpVerifyForm [name="token"]').fill('123456');
   await page.locator('#otpVerifyForm button[type="submit"]').click();
-  await page.waitForSelector('.app-shell');
+  await page.waitForSelector('.app-shell:not(.guest-shell)');
   assert.ok(fixture.requests.some(request=>request.pathname==='/auth/v1/otp'&&request.body.create_user===false));
   await navigate(page,'profile');
   assert.match(await page.locator('.page').innerText(),/Regression Author/);
@@ -123,7 +125,7 @@ test('a post permalink survives OTP login and an unknown post shows an explicit 
   await page.locator('#loginOtpRequestForm button[type="submit"]').click();
   await page.locator('#otpVerifyForm [name="token"]').fill('123456');
   await page.locator('#otpVerifyForm button[type="submit"]').click();
-  await page.waitForSelector(`.permalink-post .post[data-post-id="${POST_ID}"]`);
+  await page.waitForSelector(`.app-shell:not(.guest-shell) .permalink-post .post[data-post-id="${POST_ID}"]`);
   assert.equal(new URL(page.url()).pathname,`/post/${POST_ID}`);
   await page.goto(`${harness.baseURL}/post/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb`);
   await page.waitForSelector('.permalink-post .empty');

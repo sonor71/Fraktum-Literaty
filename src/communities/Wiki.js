@@ -55,7 +55,7 @@ export function mountWiki(root,{api,club,entry,images}){
   const writing=club.can_write&&!club.archived_at;
   const reviewer=manage(club)&&writing;
   const allowedLinks=()=>`<div class="club-actions">${link(club,'','Энциклопедия').replace('/wiki/','/wiki')}
-    ${writing?action('propose','Предложить статью'):''}${club.my_role?action('queue',reviewer?'Очередь Wiki':'Мои предложения'):''}</div>`;
+    ${writing?action('propose','Предложить статью'):!api.actor?'<button type="button" data-action="guest-auth">Предложить статью</button>':''}${club.my_role?action('queue',reviewer?'Очередь Wiki':'Мои предложения'):''}</div>`;
   const content=document.createElement('div'),status=document.createElement('p');
   status.setAttribute('role','status');
   root.replaceChildren(status,content);
@@ -97,7 +97,7 @@ export function mountWiki(root,{api,club,entry,images}){
     const body=displayed.redirect_slug?`<p>Перенаправление на ${link(club,displayed.redirect_slug,displayed.redirect_slug)}</p>`:wikiMarkup(displayed.markdown,club);
     show(`<article class="club-entry wiki-article"><h2>${esc(displayed.title)}</h2>
       <p>Редакция ${displayed.version} · ${esc(date(displayed.created_at))}</p>
-      <div class="club-actions">${action('history','История')}${writing&&!older?action('edit','Предложить правку'):''}
+      <div class="club-actions">${api.actor?action('history','История'):''}${writing&&!older?action('edit','Предложить правку'):''}
       ${older?action('current','Текущая редакция')+action('compare','Сравнить с текущей'):''}
       ${older&&reviewer?action('restore','Восстановить эту редакцию'):''}</div>
       ${previous?versionDiff(displayed.markdown,record.markdown):''}${body}
