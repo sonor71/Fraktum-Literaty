@@ -27,4 +27,5 @@ RUN --mount=type=secret,id=proxy_ca \
 COPY --chown=node:node server/ server/
 COPY --chown=node:node scripts/runtime-config.mjs scripts/legal-publication.mjs scripts/
 COPY --chown=node:node src/legal/routes.js src/legal/
+COPY --chown=node:node src/runtime-flags.js src/
 USER node

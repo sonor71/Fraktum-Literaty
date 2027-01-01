@@ -166,7 +166,8 @@ begin
     if section in ('feed','discussions') then return lit_private.community_feed(target,section,p_data-'id'||jsonb_build_object('id',p_data->'entry'));
     elsif section='books' then return lit_private.community_books_list(target,p_data);
     elsif section='events' then return lit_private.community_events_list(target,p_data);
-    elsif section='replies' then return lit_private.community_replies_list(target,(p_data->>'entry')::uuid,skip,null);
+    elsif section='replies' then
+      return lit_private.community_replies_list(target,(p_data->>'entry')::uuid,skip,nullif(p_data->>'reply','')::uuid);
     end if;
   elsif p_kind in ('wiki-list','wiki-read') then
     if not lit_private.guest_club(target,'wiki') then raise insufficient_privilege; end if;

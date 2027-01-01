@@ -347,8 +347,9 @@ async function go(page,{route={},historyMode='push',scroll={x:0,y:0},restoration
       showFeedback('Не удалось открыть страницу. Проверьте соединение и обновите её.');
     }
   }
+  if(forceAuthScreen)return;
   await transitionPage(()=>{
-    if(revision!==navigationRevision)return;
+    if(forceAuthScreen||revision!==navigationRevision)return;
     modalLifecycle.discard();
     update(s=>{Object.assign(s.ui,next);s.ui.modal=null;s.ui.sidebarOpen=false;},{persist:false});
     render();
@@ -367,13 +368,13 @@ async function restoreLocation({initial=false}={}){
   if(route.page==='post')update(s=>{s.ui.postRouteStatus='loading';s.ui.postRouteError=null;},{persist:false});
   try{
     await go(route.page,{route,historyMode:initial?'replace':'none',scroll,restorationId:revision});
-    if(revision!==navigationRevision||route.page!=='post')return;
+    if(forceAuthScreen||revision!==navigationRevision||route.page!=='post')return;
     try{
       const post=route.postId?(state.user?await fetchCloudPost(route.postId):(await guestPosts(route.postId))[0]):null;
-      if(revision!==navigationRevision)return;
+      if(forceAuthScreen||revision!==navigationRevision)return;
       update(s=>{s.ui.postRouteStatus=post?'ready':'missing';if(post)s.posts=[post,...s.posts.filter(item=>item.id!==post.id)];},{persist:false});
     }catch(error){
-      if(revision!==navigationRevision)return;
+      if(forceAuthScreen||revision!==navigationRevision)return;
       update(s=>{s.ui.postRouteStatus='error';s.ui.postRouteError=error.message;},{persist:false});
     }
     render();
@@ -447,7 +448,7 @@ async function loadGuestHome(){
   }).catch(()=>{if(!state.user)state.guestErrors={...state.guestErrors,feed:true};});
   const catalog=state.guestCatalogIds?null:loadGuestCatalog(state.ui.readFilters.query);
   await Promise.all([feeds,catalog]);
-  if(!state.user)render();
+  if(!state.user&&!forceAuthScreen)render();
 }
 
 
@@ -2620,7 +2621,7 @@ app.addEventListener('click',withOperation(async e=>{
     if(state.ui.page==='public-profile'&&state.publicProfile?.id===id){state.publicFollowing=following;render();}
     return;
   }
-  if(action==='more-guest-works'&&!state.user){await loadGuestCatalog(state.ui.readFilters.query,true);render();return;}
+  if(action==='more-guest-works'&&!state.user){await loadGuestCatalog(state.ui.readFilters.query,true);if(!forceAuthScreen)render();return;}
   if(action==='toggle-sidebar'){const open=!state.ui.sidebarOpen;update(s=>s.ui.sidebarOpen=open,{persist:false});app.querySelector('.app-shell')?.classList.toggle('sidebar-is-open',open);app.querySelector('.sidebar')?.classList.toggle('open',open);app.querySelector('.sidebar-backdrop')?.classList.toggle('show',open);return;}
   if(action==='start-evaluation') return startEvaluation();
   if(action==='evaluation-session-dialog') return evaluationSessionDialog();
@@ -2927,7 +2928,7 @@ function openWork(id){
 async function toggleLibrary(bucket,id){ let added=false;update(s=>{const a=s.library[bucket];const i=a.indexOf(id);if(i>=0)a.splice(i,1);else{a.push(id);added=true;}});const w=state.works.find(x=>x.id===id);if(w?.cloud&&bucket==='later')await saveCloudReadingProgress(w,{progress:Number(state.readingProgress[id]||0),status:added?'read_later':'reading'}).catch(error=>reportSyncIssue('Прогресс чтения',error));render(); }
 
 async function saveReadFilters(fd){
-  update(s=>{s.ui.readFilters={query:String(fd.get('query')||'').trim(),genre:String(fd.get('genre')||''),length:String(fd.get('length')||'')};s.ui.page='read';},{persist:true});if(!state.user)await loadGuestCatalog(state.ui.readFilters.query);render();
+  update(s=>{s.ui.readFilters={query:String(fd.get('query')||'').trim(),genre:String(fd.get('genre')||''),length:String(fd.get('length')||'')};s.ui.page='read';},{persist:true});if(!state.user)await loadGuestCatalog(state.ui.readFilters.query);if(!forceAuthScreen)render();
 }
 function applyReadFilters(){
   const form=document.querySelector('#readFiltersForm'); if(form)return saveReadFilters(new FormData(form));

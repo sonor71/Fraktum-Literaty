@@ -91,3 +91,45 @@ test('Premium routes and advertising stay dormant for signed-in and anonymous vi
   }
   assert.equal(fixture.requests.some(r=>/lit_subscription|lit_ad_slots|billing\/checkout/.test(r.pathname)),false);
 });
+
+test('a signed-in reader can follow, reload and unfollow a public profile',async t=>{
+  const fixture=data();
+  const author='7b300901-a7cc-452d-aa38-7d6747c3b865';
+  fixture.tables.lit_profiles.push({id:author,username:'public-author',nickname:'Публичный автор',author_verified:true});
+  const {page,errors}=await harness.scenario(t,{fixture,path:'/author/public-author'});
+  await page.getByRole('heading',{name:'Публичный автор',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Подписаться',exact:true}).click();
+  await page.getByRole('button',{name:'Отписаться',exact:true}).waitFor();
+  assert.ok(fixture.tables.lit_follows.some(row=>row.follower_id===USER_ID&&row.following_id===author));
+  await page.reload();
+  await page.getByRole('button',{name:'Отписаться',exact:true}).click();
+  await page.getByRole('button',{name:'Подписаться',exact:true}).waitFor();
+  assert.equal(fixture.tables.lit_follows.length,0);
+  assert.deepEqual(fixture.failures,[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('late public feed responses leave the sign-in form and entered address intact',async t=>{
+  const {page,context}=await harness.scenario(t,{authenticated:false,fixture:data()});
+  let release,seen;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  const intercepted=new Promise(resolve=>{seen=resolve;});
+  await context.route('**/rest/v1/rpc/lit_guest_read',async route=>{
+    if(route.request().method()==='POST'&&route.request().postDataJSON().p_kind==='feed'){
+      seen();
+      await delayed;
+    }
+    await route.fallback();
+  });
+  await page.reload();
+  await intercepted;
+  await page.getByRole('button',{name:'Войти',exact:true}).click();
+  const address=page.locator('#loginOtpRequestForm [name=identifier]');
+  await address.fill('retain@example.test');
+  const response=page.waitForResponse(r=>r.request().method()==='POST'&&
+    r.url().endsWith('/lit_guest_read')&&r.request().postDataJSON().p_kind==='feed');
+  release();
+  await response;
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await address.inputValue(),'retain@example.test');
+});
