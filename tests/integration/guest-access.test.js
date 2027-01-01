@@ -59,6 +59,10 @@ test('guest RPC reads only public projections and grants no private rows or writ
       values(gen_random_uuid(),$1,'feed','post','Open entry',false),
         (gen_random_uuid(),$1,'feed','post','Hidden entry',true),
         (gen_random_uuid(),$2,'feed','post','Club members only',false)`,[openClub,closedClub]);
+    const poll=crypto.randomUUID();
+    await sql.query(`insert into lit_private.community_entries(id,club_id,kind,type,body,poll_options,poll_anonymous)
+      values($1,$2,'feed','poll','Open poll',array['Yes','No'],false)`,[poll,openClub]);
+    await sql.query(`insert into lit_private.community_votes(entry_id,actor_id,choices) values($1,$2,array[1])`,[poll,reader]);
     await sql.query(`insert into lit_private.wiki_articles(id,club_id,slug,version) values($1,$2,'public-article',1)`,[article,openClub]);
     await sql.query(`insert into lit_private.wiki_versions(club_id,article_id,version,title,markdown,author_id,reviewer_id)
       values($1,$2,1,'Public article','Body text',$3,$3),($1,$2,2,'Private future revision','PRIVATE WIKI',$3,$3)`,[openClub,article,owner]);
@@ -90,7 +94,12 @@ test('guest RPC reads only public projections and grants no private rows or writ
   assert.equal(await guest('club',{slug:'closed-club'}),null);
   assert.equal(await guest('club',{slug:'other-fandom'}),null);
   assert.deepEqual((await guest('clubs',{format:'fandom'})).map(row=>row.slug),['public-fandom']);
-  assert.deepEqual((await guest('club-section',{id:openClub,section:'feed'})).items.map(item=>item.body),['Open entry']);
+  const publicEntries=(await guest('club-section',{id:openClub,section:'feed'})).items;
+  assert.deepEqual(publicEntries.map(item=>item.body).sort(),['Open entry','Open poll']);
+  assert.equal(publicEntries[0].reference_id,undefined);
+  const poll=publicEntries.find(item=>item.type==='poll').poll;
+  assert.deepEqual(poll.counts,[1,0]);
+  assert.equal(poll.voters,undefined);
   await assert.rejects(guest('club-section',{id:closedClub,section:'feed'}),blocked);
   assert.equal((await guest('wiki-read',{id:openClub,slug:'public-article',version:2})).markdown,'Body text');
   await assert.rejects(guest('wiki-list',{id:banned}),blocked);

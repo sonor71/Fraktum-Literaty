@@ -163,7 +163,11 @@ begin
       jsonb_build_object('wiki_available',lit_private.guest_club(c.id,'wiki')) from public.lit_communities c
       where (c.slug=address or c.id::text=address) and lit_private.guest_club(c.id) limit 1);
   elsif p_kind='club-section' then
-    if section in ('feed','discussions') then return lit_private.community_feed(target,section,p_data-'id'||jsonb_build_object('id',p_data->'entry'));
+    if section in ('feed','discussions') then
+      result:=lit_private.community_feed(target,section,p_data-'id'||jsonb_build_object('id',p_data->'entry'));
+      return jsonb_set(result,'{items}',(select coalesce(jsonb_agg(
+        item - 'reference_id' #- '{poll,voters}' #- '{poll,mine}' order by position),'[]')
+        from jsonb_array_elements(result->'items') with ordinality as rows(item,position)));
     elsif section='books' then return lit_private.community_books_list(target,p_data);
     elsif section='events' then return lit_private.community_events_list(target,p_data);
     elsif section='replies' then
