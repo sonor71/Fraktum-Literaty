@@ -1,10 +1,35 @@
-import {rpc,findProfileByUsername,getSession,uploadCommunityMedia,signCommunityMedia} from '../cloud.js';
+import {rpc,guestRead,guestAsset,findProfileByUsername,getSession,uploadCommunityMedia,signCommunityMedia} from '../cloud.js';
 
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const mediaMime={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm'};
 
 export function communityApi(actor){
   const slots=new WeakMap(),requests=new Map();
+  if(!actor)return {
+    actor:null,
+    list:({format,query,category,offset})=>guestRead('clubs',{format,query,category,offset}),
+    get:slug=>guestRead('club',{slug}),
+    section:(id,section,data)=>guestRead('club-section',{...data,entry:data?.entry||data?.id,id,section}),
+    wiki:(id,action,data)=>guestRead('wiki-'+action,{...data,id}),
+    async images(root,cache){
+      for(const image of root.querySelectorAll('[data-club-asset]')){
+        if(image.getAttribute('src'))continue;
+        const path=image.dataset.clubAsset;
+        try{
+          let asset=cache.get(path);
+          if(!asset||asset.expires<=Date.now()){
+            asset={expires:Date.now()+95000,promise:guestAsset('lit-community-media',path)};
+            cache.set(path,asset);
+          }
+          const url=await asset.promise;
+          if(image.isConnected)image.src=url;
+        }catch{
+          cache.delete(path);
+          if(image.isConnected){image.hidden=true;image.parentElement?.querySelector('[data-club-asset-error]')?.removeAttribute('hidden');}
+        }
+      }
+    }
+  };
   async function member(club,action,target=null,data={}){
     const key=JSON.stringify([club,action,target,data]);
     const operation=requests.get(key)||crypto.randomUUID();

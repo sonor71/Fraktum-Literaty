@@ -1,3 +1,5 @@
+import {premiumEnabled} from '../runtime-flags.js';
+
 export const legalDocuments={
   offer:'Публичная оферта',
   privacy:'Политика конфиденциальности',
@@ -14,5 +16,6 @@ export function legalRoute(pathname){
 
 export function legalFooter(active){
   return `<footer class="legal-footer"><nav aria-label="Документы и поддержка">${Object.entries(legalPages)
+    .filter(([key])=>key!=='subscription-terms'||premiumEnabled)
     .map(([key,title])=>`<a href="/${key}"${active===key?' aria-current="page"':''}>${title}</a>`).join('')}</nav></footer>`;
 }

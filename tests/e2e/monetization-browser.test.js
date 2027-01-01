@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {BACKEND_ORIGIN,createBackendFixture,createBrowserHarness,USER_ID} from './browser-harness.js';
 
 let harness;
-test.before(async()=>{harness=await createBrowserHarness({environment:{VITE_COMMUNICATION_URL:BACKEND_ORIGIN}});});
+test.before(async()=>{harness=await createBrowserHarness({environment:{VITE_COMMUNICATION_URL:BACKEND_ORIGIN,VITE_ENABLE_PREMIUM:'true',VITE_ENABLE_ADS:'true'}});});
 test.after(async()=>harness?.close());
 
 test('ads stay outside Studio; verified test payments never grant paid access',async t=>{

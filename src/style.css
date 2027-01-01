@@ -1061,3 +1061,14 @@ button[aria-busy="true"]::after{content:' …'}
 .legal-requisites dt{color:var(--muted)}
 .legal-requisites dd{margin:3px 0 0}
 .legal-text{white-space:pre-wrap}
+
+.guest-shell{padding-right:0}
+.guest-shell .topbar .search{min-width:0}
+.guest-sign-in{white-space:nowrap;flex-shrink:0}
+.guest-nav-support,.public-author-link{color:var(--gold);text-underline-offset:.2em}
+.guest-nav-support{padding:10px 12px}
+.avatar-btn img,.profile-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
+.avatar-btn:has(img){overflow:hidden;padding:0}
+
+.guest-auth-back{padding:12px clamp(16px,4vw,36px)}
+.guest-auth-back + .onboarding{min-height:calc(100vh - 60px)}

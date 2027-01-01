@@ -1,3 +1,4 @@
+import {premiumEnabled} from './runtime-flags.js';
 import {legalFooter} from './legal/routes.js';
 import {studioStylesheet} from './editor/StudioStyles.js';
 import {sheetCSS,sheetMetrics} from './editor/Paper.js';
@@ -21,7 +22,15 @@ const workById=id=>state.works.find(w=>w.id===id);
 const reviewsFor=(id,version)=>state.reviews.filter(r=>r.workId===id && (!version||r.version===version));
 const isIn=(bucket,id)=>state.library[bucket].includes(id);
 const avg=(xs)=>xs.length?xs.reduce((a,b)=>a+b,0)/xs.length:0;
-const genreNames=()=>state.catalogs?.genres?.map(item=>item.name)||[];
+const genreNames=()=>state.catalogs?.genres?.length?state.catalogs.genres.map(item=>item.name):
+  [...new Set(state.works.flatMap(work=>work.genres))].sort();
+function authorLink(name,username){
+  const label=esc(name);
+  return /^[A-Za-z0-9._-]{1,48}$/.test(username||'')?
+    `<a class="public-author-link" href="/author/${encodeURIComponent(username)}" data-action="open-public-profile" data-id="${esc(username)}">${label}</a>`:label;
+}
+const publicStatus=key=>state.guestErrors?.[key]?'<p role="status" class="muted">Не удалось загрузить данные. Обновите страницу и попробуйте ещё раз.</p>':'';
+
 const taxonomyIdChoices=(name,items,selected=[])=>`<section class="taxonomy-choices"><input type="search" data-taxonomy-search placeholder="Поиск"><div class="taxonomy-choice-list">${items.map(item=>`<label data-taxonomy-label="${esc(item.name.toLowerCase())}"><input type="checkbox" name="${name}" value="${item.id}" ${selected.map(Number).includes(Number(item.id))?'checked':''}><span>${esc(item.name)}${item.content_warning?' ⚠':''}</span></label>`).join('')}</div></section>`;
 function taxonomyChoices(name,selected=[]){const genres=state.catalogs?.genres||[];return `<section class="taxonomy-choices"><input type="search" data-taxonomy-search placeholder="Найти жанр"><div class="taxonomy-choice-list">${genres.map(genre=>`<label data-taxonomy-label="${esc(genre.name.toLowerCase())}"><input type="checkbox" name="${name}" value="${esc(genre.name)}" ${selected.includes(genre.name)?'checked':''}><span>${esc(genre.name)}</span></label>`).join('')}</div></section>`;}
 
@@ -85,32 +94,38 @@ export function registration(role,auth={}){
 
 export function shell(content){
   const u=me();
-  const author=u.role==='author';
+  const author=u?.role==='author';
   const serverOnline=!!state.cloud?.serverOnline;
   const nav=[
-    ['home','Главная'],['evaluate','Оценить'],['read','Читать'],['library','Библиотека'],['premium','Premium'],['communities','Сообщества'],
-    [author?'create':'notes',author?'Создать':'Мои заметки'],...(author?[['feedback','Обратная связь']]:[]),['messages','Сообщения'],['assistance','Поддержка'],
-    ...(u.isAdmin?[['admin','Админ-панель']]:[])
+    ['home','Главная'],...(u?[['evaluate','Оценить']]:[]),['read','Читать'],['library','Библиотека'],
+    ...(u&&premiumEnabled?[['premium','Premium']]:[]),['communities','Сообщества'],
+    [u&&!author?'notes':'create',u&&!author?'Мои заметки':'Создать'],...(author?[['feedback','Обратная связь']]:[]),
+    ['messages','Сообщения'],...(u?[['assistance','Поддержка']]:[]),...(u?.isAdmin?[['admin','Админ-панель']]:[])
   ];
   const unread=(state.notifications||[]).filter(n=>!n.read_at).length;
-  return `<div class="app-shell ${state.ui.sidebarOpen?'sidebar-is-open':''}">
+  return `<div class="app-shell ${u?'':'guest-shell'} ${state.ui.sidebarOpen?'sidebar-is-open':''}">
     <aside class="sidebar ${state.ui.sidebarOpen?'open':''}">
       <div class="sidebar-head"><b>Меню</b><button class="sidebar-close" data-action="toggle-sidebar" title="Закрыть меню">×</button></div>
-      <nav>${nav.map(([id,label])=>`<button data-action="navigate" data-page="${id}" class="${(state.ui.page===id||(id==='evaluate'&&state.ui.page==='evaluation'))?'active':''}">${label}</button>`).join('')}</nav>
-      <div class="side-user"><b>${esc(u.nickname||u.name)}</b>${deployedBuildIdentity()}<small>${author?'Автор ✓ · может читать и рецензировать':'Читатель'} · уровень ${xpToLevel(u.xp)}</small>${author?'':`<button data-action="switch-role">Стать автором</button>`}</div>
+      <nav>${nav.map(([id,label])=>`<button data-action="navigate" data-page="${id}" class="${(state.ui.page===id||(id==='evaluate'&&state.ui.page==='evaluation'))?'active':''}">${label}</button>`).join('')}
+        ${u?'':'<a class="guest-nav-support" href="/support">Поддержка</a>'}</nav>
+      ${u?`<div class="side-user"><b>${esc(u.nickname||u.name)}</b>${deployedBuildIdentity()}<small>${author?'Автор ✓ · может читать и рецензировать':'Читатель'} · уровень ${xpToLevel(u.xp)}</small>${author?'':'<button data-action="switch-role">Стать автором</button>'}</div>`:
+        '<div class="side-user"><button data-action="show-signup">Зарегистрироваться</button></div>'}
     </aside>
     <button class="sidebar-backdrop ${state.ui.sidebarOpen?'show':''}" data-action="toggle-sidebar" aria-label="Закрыть меню"></button>
-    <div class="content-shell"><header class="topbar"><button class="menu-toggle" data-action="toggle-sidebar" aria-label="Открыть меню" title="Меню"><span></span><span></span><span></span></button><div class="search"><input id="globalSearch" placeholder="Поиск книг и авторов"></div><div class="level-mini"><span>XP ${u.xp}</span>${progress(((u.xp%200)/200)*100)}</div><span class="cloud-state ${serverOnline?'online':'local'}" title="${serverOnline?'Supabase отвечает':'Нет соединения с Supabase'}">${serverOnline?'☁ Онлайн':'☁ Офлайн'}</span><button class="notification-bell ${unread?'has-unread':''}" data-action="open-notifications" title="Уведомления">🔔${unread?`<i>${unread>99?'99+':unread}</i>`:''}</button><button class="avatar-btn" data-action="navigate" data-page="profile">${esc((u.nickname||u.name||"?").slice(0,1).toUpperCase())}</button>${u.cloud?`<button class="cloud-logout" data-action="cloud-logout" title="Выйти из облака">↪</button>`:`<button class="cloud-connect" data-action="cloud-login">Подключить аккаунт</button>`}</header>
+    <div class="content-shell"><header class="topbar"><button class="menu-toggle" data-action="toggle-sidebar" aria-label="Открыть меню" title="Меню"><span></span><span></span><span></span></button><div class="search"><input id="globalSearch" aria-label="Поиск книг и авторов" placeholder="Поиск книг и авторов"></div>
+      ${u?`<div class="level-mini"><span>XP ${u.xp}</span>${progress(((u.xp%200)/200)*100)}</div><span class="cloud-state ${serverOnline?'online':'local'}" title="${serverOnline?'Supabase отвечает':'Нет соединения с Supabase'}">${serverOnline?'☁ Онлайн':'☁ Офлайн'}</span><button class="notification-bell ${unread?'has-unread':''}" data-action="open-notifications" title="Уведомления">🔔${unread?`<i>${unread>99?'99+':unread}</i>`:''}</button>
+      <button class="avatar-btn" data-action="navigate" data-page="profile" aria-label="Профиль">${u.avatarUrl?`<img src="${esc(u.avatarUrl)}" alt="">`:esc((u.nickname||u.name||'?').slice(0,1).toUpperCase())}</button>
+      <button class="cloud-logout" data-action="cloud-logout" title="Выйти из облака">↪</button>`:'<button class="guest-sign-in" data-action="show-login">Войти</button>'}</header>
       <main class="page" tabindex="-1">${content}</main>
       ${state.ui.page==='create'?'':legalFooter()}
     </div>
-    <div class="chat-shell ${state.ui.chatPanelOpen?'is-open':''}">
+    ${u?`<div class="chat-shell ${state.ui.chatPanelOpen?'is-open':''}">
       <div class="chat-slide">
         <button class="chat-edge-toggle" data-action="toggle-chat-panel" aria-controls="chat-drawer" aria-expanded="${!!state.ui.chatPanelOpen}" aria-label="${state.ui.chatPanelOpen?'Закрыть чаты':'Открыть чаты'}">${state.ui.chatPanelOpen?'›':'‹'}</button>
         ${chatDrawer(state)}
       </div>
       ${chatDock(state)}
-    </div>
+    </div>`:''}
   </div>`;
 }
 
@@ -121,7 +136,7 @@ function postMedia(p){
 }
 function postAvatar(p){return p.avatar?`<img class="post-avatar" src="${esc(p.avatar)}" alt="">`:`<span class="post-avatar fallback">${esc((p.author||'?').slice(0,1).toUpperCase())}</span>`;}
 export function postCard(p){
-  return `<article class="card post ${p.editorial?'editorial-post':''} ${p.media?.length?'media-post':''}" data-post-id="${esc(p.cloudId||p.id)}"><div class="post-head"><div class="post-author">${postAvatar(p)}<span><b>${esc(p.author)}</b><small>@${esc(p.username||'')} · ${esc(p.role||'Пользователь')}</small></span></div><small class="post-time">${relativeTime(p.createdAt)}${p.cloud?' · ☁':''}</small></div>${p.text?`<p class="post-text">${esc(p.text)}</p>`:''}${postMedia(p)}${p.workId?`<button class="linked-work" data-action="open-work" data-id="cloud:${esc(p.workId)}">Открыть произведение →</button>`:''}<div class="post-actions"><button data-action="like-post" data-id="${esc(p.id)}">♡ ${p.likes}</button><button data-action="open-post-comments" data-id="${esc(p.id)}">💬 ${p.comments}</button><button data-action="share-post" data-id="${esc(p.id)}" ${p.cloud?'':'disabled title="Пост ещё не опубликован"'}>↗ Поделиться</button><button data-action="report-content" data-target-type="post" data-target-id="${esc(p.cloudId||p.id)}" aria-label="Пожаловаться на пост">⚑</button></div></article>`;
+  return `<article class="card post ${p.editorial?'editorial-post':''} ${p.media?.length?'media-post':''}" data-post-id="${esc(p.cloudId||p.id)}"><div class="post-head"><div class="post-author">${postAvatar(p)}<span><b>${authorLink(p.author,p.username)}</b><small>@${esc(p.username||'')} · ${esc(p.role||'Пользователь')}</small></span></div><small class="post-time">${relativeTime(p.createdAt)}${p.cloud?' · ☁':''}</small></div>${p.text?`<p class="post-text">${esc(p.text)}</p>`:''}${postMedia(p)}${p.workId?`<button class="linked-work" data-action="open-work" data-id="cloud:${esc(p.workId)}">Открыть произведение →</button>`:''}<div class="post-actions"><button data-action="like-post" data-id="${esc(p.id)}">♡ ${p.likes}</button><button data-action="open-post-comments" data-id="${esc(p.id)}">💬 ${p.comments}</button><button data-action="share-post" data-id="${esc(p.id)}" ${p.cloud?'':'disabled title="Пост ещё не опубликован"'}>↗ Поделиться</button><button data-action="report-content" data-target-type="post" data-target-id="${esc(p.cloudId||p.id)}" aria-label="Пожаловаться на пост">⚑</button></div></article>`;
 }
 
 export function postPage(){
@@ -143,7 +158,7 @@ function launchChecklist(){
   const u=me();
   const items=[
     ['Профиль заполнен',Boolean(u.nickname&&u.username&&u.firstName)],
-    ['Выбраны интересы',(u.preferences||[]).length>0],
+    ['Выбраны интересы',(u?.preferences||[]).length>0],
     ['Добавлено произведение в библиотеку',state.library.later.length+state.library.reading.length+state.library.completed.length>0],
     ['Оставлена первая рецензия',state.reviews.some(r=>r.authorId===u.id)],
     ['Есть сообщество',state.joinedCommunities.length>0],
@@ -170,17 +185,20 @@ function platformAnnouncements(){
 export function home(){
   const u=me();
   const recommended=getRecommendations().slice(0,3);
-  return shell(`${platformAnnouncements()}<div class="page-head"><div><h1>Главная</h1><p>Социальная лента: посты, обновления произведений и сообщества.</p></div><button class="primary" data-action="open-post">+ Пост</button></div>
+  return shell(`${platformAnnouncements()}<div class="page-head"><div><h1>Главная</h1><p>Публикации, книги и литературные сообщества.</p></div><button class="primary" data-action="open-post">+ Пост</button></div>
     <div class="dashboard-grid"><section class="stack">
-      ${launchChecklist()}
-      ${state.posts.length?state.posts.map(postCard).join(''):empty('Лента пока пуста','Опубликуйте первый пост или подпишитесь на авторов.')}
-    </section><aside class="stack" data-home-ad-panels><section class="card"><h3>Для вас</h3><p class="muted">Рекомендации учитывают ваши жанры, активность авторов и бонус новым авторам.</p>${recommended.map(w=>`<button class="mini-work" data-action="open-work" data-id="${w.id}">${cover(w)}<span><b>${esc(w.title)}</b><small>${esc(w.author)} · ${stars(w.rating)}</small></span></button>`).join('')}</section><section class="card"><h3>Ваш прогресс</h3><div class="stats-row"><div><b>${u.xp}</b><small>XP</small></div><div><b>${u.reputation}</b><small>репутация</small></div><div><b>${reviewerRank(u.reputation)}</b><small>рецензент</small></div></div></section></aside></div>`);
+      ${u?launchChecklist():''}
+      ${publicStatus('feed')||(state.posts.length?state.posts.map(postCard).join(''):empty('Лента пока пуста','Здесь появятся публичные публикации.'))}
+    </section><aside class="stack" data-home-ad-panels><section class="card"><h3>${u?'Для вас':'Произведения'}</h3>
+      ${recommended.map(w=>`<button class="mini-work" data-action="open-work" data-id="${w.id}">${cover(w)}<span><b>${esc(w.title)}</b><small>${esc(w.author)}</small></span></button>`).join('')}
+      <button data-action="navigate" data-page="read">Открыть каталог</button></section>
+      ${u?`<section class="card"><h3>Ваш прогресс</h3><div class="stats-row"><div><b>${u.xp}</b><small>XP</small></div><div><b>${u.reputation}</b><small>репутация</small></div><div><b>${reviewerRank(u.reputation)}</b><small>рецензент</small></div></div></section>`:''}</aside></div>`);
 }
 
 function recommendationScore(w){
   const u=me();
-  const wanted=(u.preferences||[]).filter(g=>w.genres.includes(g)).length*20;
-  const avoided=(u.avoid||[]).filter(g=>w.genres.includes(g)).length*40;
+  const wanted=(u?.preferences||[]).filter(g=>w.genres.includes(g)).length*20;
+  const avoided=(u?.avoid||[]).filter(g=>w.genres.includes(g)).length*40;
   const active=w.authorActivity||30;
   const newBonus=(Date.now()-new Date(w.createdAt).getTime())/(864e5)<14?18:0;
   return wanted-avoided+active*.35+newBonus+(w.rating||0)*4;
@@ -201,31 +219,33 @@ export function evaluationSession(){
 export function readDiscovery(){
   const f=state.ui.readFilters||{query:'',genre:'',length:''};
   const works=getReadCandidates();
-  return shell(`<div class="page-head"><div><h1>Читать</h1><p>Полные опубликованные произведения. Короткие фрагменты для критики находятся отдельно в разделе «Оценить».</p></div></div>
+  return shell(`<div class="page-head"><div><h1>Читать</h1><p>Полные опубликованные произведения. ${me()?' Короткие фрагменты доступны в разделе «Оценить».':''}</p></div></div>
     <form class="filterbar read-filterbar" id="readFiltersForm"><label>Поиск<input name="query" value="${esc(f.query||'')}" placeholder="Название или автор"></label><label>Жанр<select name="genre"><option value="">Все</option>${genreNames().map(g=>`<option ${f.genre===g?'selected':''}>${esc(g)}</option>`).join('')}</select></label><label>Длина<select name="length"><option value="" ${!f.length?'selected':''}>Любая</option><option value="short" ${f.length==='short'?'selected':''}>до 10 минут</option><option value="medium" ${f.length==='medium'?'selected':''}>10–20 минут</option><option value="long" ${f.length==='long'?'selected':''}>20+ минут</option></select></label><button class="primary">Показать</button><button type="button" data-action="reset-read-filters">Сбросить</button></form>
-    <div class="work-grid">${works.length?works.map(workCard).join(''):empty('Нет совпадений','Попробуйте изменить фильтры.')}</div>`);
+    <div class="work-grid">${publicStatus('works')||(works.length?works.map(workCard).join(''):empty('Нет произведений','Пока нет опубликованных произведений по этим условиям.'))}</div>
+    ${!me()&&state.guestWorksMore?'<button data-action="more-guest-works">Показать ещё произведения</button>':''}
+    ${state.publicSearchProfiles?.length?`<section class="card"><h2>Профили</h2><ul>${state.publicSearchProfiles.map(p=>`<li>${authorLink(p.nickname||p.username,p.username)}</li>`).join('')}</ul></section>`:''}`);
 }
 
 export function getReadCandidates(){
   const f=state.ui.readFilters||{query:'',genre:'',length:''};
   const q=String(f.query||'').trim().toLowerCase();
-  return getRecommendations().filter(w=>(!q||w.title.toLowerCase().includes(q)||w.author.toLowerCase().includes(q))&&(!f.genre||w.genres.includes(f.genre))&&(!f.length||(f.length==='short'?w.minutes<=10:f.length==='medium'?w.minutes>10&&w.minutes<=20:w.minutes>20)));
+  return getRecommendations().filter(w=>(me()||!state.guestCatalogIds||state.guestCatalogIds.includes(w.id))&&(!q||w.title.toLowerCase().includes(q)||w.author.toLowerCase().includes(q))&&(!f.genre||w.genres.includes(f.genre))&&(!f.length||(f.length==='short'?w.minutes<=10:f.length==='medium'?w.minutes>10&&w.minutes<=20:w.minutes>20)));
 }
 
 export function workCard(w){
   const later=isIn('later',w.id);
   const reading=isIn('reading',w.id);
   const pct=Math.round(state.readingProgress?.[w.id]||0);
-  return `<article class="work-card">${cover(w,'big')}<div class="work-body"><div class="row spread"><span class="eyebrow">${esc(w.kind)} · ${AGE_RATINGS[w.contentRating]||'0+'} · ~${w.minutes} мин</span><span>${stars(w.rating)} ${(w.rating||0).toFixed(1)}</span></div><h2>${esc(w.title)}</h2><p class="author-line">${esc(w.author)}</p><div>${w.genres.map(pill).join('')}</div><p>${esc(w.summary)}</p>${reading&&pct>0?`<div class="work-progress"><small>Прогресс ${pct}%</small>${progress(pct)}</div>`:''}<div class="actions"><button class="primary" data-action="work-details" data-id="${w.id}">Подробнее</button><button data-action="start-reading" data-id="${w.id}">${reading?'Читать далее':'Читать'}</button><button data-action="toggle-later" data-id="${w.id}">${later?'✓ Читать позже':'＋ Читать позже'}</button></div></div></article>`;
+  return `<article class="work-card">${cover(w,'big')}<div class="work-body"><div class="row spread"><span class="eyebrow">${esc(w.kind)} · ${AGE_RATINGS[w.contentRating]||'0+'} · ~${w.minutes} мин</span><span>${stars(w.rating)} ${(w.rating||0).toFixed(1)}</span></div><h2>${esc(w.title)}</h2><p class="author-line">${authorLink(w.author,w.authorUsername)}</p><div>${w.genres.map(pill).join('')}</div><p>${esc(w.summary)}</p>${reading&&pct>0?`<div class="work-progress"><small>Прогресс ${pct}%</small>${progress(pct)}</div>`:''}<div class="actions"><button class="primary" data-action="work-details" data-id="${w.id}">Подробнее</button><button data-action="start-reading" data-id="${w.id}">${reading?'Читать далее':'Читать'}</button><button data-action="toggle-later" data-id="${w.id}">${later?'✓ Читать позже':'＋ Читать позже'}</button></div></div></article>`;
 }
 
 export function workDetailPage(){
   const w=workById(state.ui.selectedWorkId);
-  if(!w||w.publicationStatus!=='published') return readDiscovery();
+  if(!w||w.publicationStatus!=='published') return shell(empty('Произведение недоступно','Проверьте ссылку или вернитесь в каталог.'));
   const rs=reviewsFor(w.id,w.version).filter(r=>(r.scope||'full')==='full');
   const later=isIn('later',w.id), reading=isIn('reading',w.id), completed=isIn('completed',w.id);
   const pct=Math.round(state.readingProgress?.[w.id]||0);
-  return shell(`<button class="text-btn" data-action="navigate" data-page="read">← Каталог</button><section class="work-detail card">${cover(w,'detail-cover')}<div class="work-detail-main"><div class="row spread"><span class="eyebrow">${esc(w.kind)} · ${AGE_RATINGS[w.contentRating]||'0+'} · версия ${esc(w.version)}</span><span>${stars(w.rating)} ${(w.rating||0).toFixed(1)} · ${w.ratingsCount||0} оценок</span></div><h1>${esc(w.title)}</h1><p class="author-line">${esc(w.author)}</p><div>${w.genres.map(pill).join('')}</div><p class="work-summary">${esc(w.summary)}</p><div class="work-meta-strip"><span><b>${String(w.content||'').trim()?String(w.content||'').trim().split(/\s+/).length:0}</b><small>слов</small></span><span><b>~${w.minutes}</b><small>мин чтения</small></span><span><b>${w.editorMode==='book'?Math.max(1,(w.bookPages||[]).filter(p=>p.type==='content').length):Math.max(1,(w.documentPages||[]).length)}</b><small>страниц</small></span><span><b>v${esc(w.version)}</b><small>версия</small></span></div>${reading&&pct>0?`<div class="work-progress"><b>Вы прочитали ${pct}%</b>${progress(pct)}</div>`:''}<div class="actions"><button class="primary" data-action="start-reading" data-id="${w.id}">${completed?'Перечитать':reading?'Читать далее':'Начать читать'}</button><button data-action="toggle-later" data-id="${w.id}">${later?'✓ В «читать позже»':'＋ Читать позже'}</button>${w.authorId!==me()?.id?`<button data-action="report-content" data-target-type="work" data-target-id="${w.cloudId||w.id}">⚑ Пожаловаться</button>`:''}</div></div></section><section class="work-detail-reviews"><div class="page-head"><div><h2>Отзывы о текущей версии</h2><p>${rs.length?`${rs.length} рецензий читателей`:'Полных рецензий пока нет.'}</p></div></div>${rs.length?rs.slice(0,6).map(r=>reviewCard(r,w.authorId===me()?.id)).join(''):empty('Пока нет отзывов','После полного прочтения здесь появятся рецензии.')}</section>`);
+  return shell(`<button class="text-btn" data-action="navigate" data-page="read">← Каталог</button><section class="work-detail card">${cover(w,'detail-cover')}<div class="work-detail-main"><div class="row spread"><span class="eyebrow">${esc(w.kind)} · ${AGE_RATINGS[w.contentRating]||'0+'} · версия ${esc(w.version)}</span><span>${stars(w.rating)} ${(w.rating||0).toFixed(1)} · ${w.ratingsCount||0} оценок</span></div><h1>${esc(w.title)}</h1><p class="author-line">${authorLink(w.author,w.authorUsername)}</p><div>${w.genres.map(pill).join('')}</div><p class="work-summary">${esc(w.summary)}</p><div class="work-meta-strip"><span><b>${String(w.content||'').trim()?String(w.content||'').trim().split(/\s+/).length:0}</b><small>слов</small></span><span><b>~${w.minutes}</b><small>мин чтения</small></span><span><b>${w.editorMode==='book'?Math.max(1,(w.bookPages||[]).filter(p=>p.type==='content').length):Math.max(1,(w.documentPages||[]).length)}</b><small>страниц</small></span><span><b>v${esc(w.version)}</b><small>версия</small></span></div>${reading&&pct>0?`<div class="work-progress"><b>Вы прочитали ${pct}%</b>${progress(pct)}</div>`:''}<div class="actions"><button class="primary" data-action="start-reading" data-id="${w.id}">${completed?'Перечитать':reading?'Читать далее':'Начать читать'}</button><button data-action="toggle-later" data-id="${w.id}">${later?'✓ В «читать позже»':'＋ Читать позже'}</button>${w.authorId!==me()?.id?`<button data-action="report-content" data-target-type="work" data-target-id="${w.cloudId||w.id}">⚑ Пожаловаться</button>`:''}</div></div></section><section class="work-detail-reviews"><div class="page-head"><div><h2>Отзывы о текущей версии</h2><p>${rs.length?`${rs.length} рецензий читателей`:'Полных рецензий пока нет.'}</p></div></div>${rs.length?rs.slice(0,6).map(r=>reviewCard(r,w.authorId===me()?.id)).join(''):empty('Пока нет отзывов','После полного прочтения здесь появятся рецензии.')}</section>`);
 }
 
 export function readerPage(){
@@ -246,9 +266,9 @@ export function readerPage(){
     };
     return shell(`<div class="reader-book-layout"><aside class="reader-side">${cover(w,'reader-cover')}<h2>${esc(w.title)}</h2><p>${esc(w.author)}</p><div>${w.genres.map(pill).join('')}</div><hr><div class="reader-progress-box"><b>${completed?'Прочитано':'Страница книги'}</b>${progress(completed?100:pct)}<small>${completed?100:pct}%</small></div><button data-action="work-details" data-id="${w.id}">О произведении</button></aside><section class="real-book-reader"><div class="reader-toolbar book-reader-toolbar"><button data-action="reader-book-prev" ${start<=0?'disabled':''}>←</button><span>${start+1}${right?`–${Math.min(pages.length,start+2)}`:''} / ${pages.length}</span><button data-action="reader-book-next" ${start>=pages.length-1?'disabled':''}>→</button><button data-action="open-review" data-id="${w.id}" data-mode="full" class="accent">${completed?'Изменить рецензию':'Завершить и оценить'}</button></div><div class="reader-book-scene" data-reader-book><div class="reader-book-spread ${start===0?'single-cover':''}">${renderReadPage(left,'left')}${right?renderReadPage(right,'right'):''}<div class="reader-book-gutter"></div></div><button class="book-hotzone book-hotzone-left" data-action="reader-book-prev" aria-label="Предыдущие страницы"></button><button class="book-hotzone book-hotzone-right" data-action="reader-book-next" aria-label="Следующие страницы"></button></div><div class="reader-book-hint">Листайте стрелками, кликом по краю книги или свайпом.</div></section></div>`);
   }
-  return shell(`<div class="reader-layout"><aside class="reader-side">${cover(w,'reader-cover')}<h2>${esc(w.title)}</h2><p>${esc(w.author)}</p><div>${w.genres.map(pill).join('')}</div><hr><div class="reader-progress-box"><b>${completed?'Прочитано':'Прогресс чтения'}</b>${progress(completed?100:pct)}<small>${completed?100:pct}%</small></div><p class="muted">Полный режим чтения. Прогресс сохраняется автоматически, пока вы прокручиваете текст.</p><button data-action="work-details" data-id="${w.id}">О произведении</button><button data-action="toggle-later" data-id="${w.id}">${isIn('later',w.id)?'✓ В «читать позже»':'＋ Читать позже'}</button></aside>
+  return shell(`<div class="reader-layout"><aside class="reader-side">${cover(w,'reader-cover')}<h2>${esc(w.title)}</h2><p>${esc(w.author)}</p><div>${w.genres.map(pill).join('')}</div><hr><div class="reader-progress-box"><b>${completed?'Прочитано':'Прогресс чтения'}</b>${progress(completed?100:pct)}<small>${completed?100:pct}%</small></div><p class="muted">${me()?'Прогресс чтения сохраняется автоматически.':'Войдите, чтобы сохранять прогресс чтения.'}</p><button data-action="work-details" data-id="${w.id}">О произведении</button><button data-action="toggle-later" data-id="${w.id}">${isIn('later',w.id)?'✓ В «читать позже»':'＋ Читать позже'}</button></aside>
     <section class="reader-sheet"><div class="reader-toolbar"><button data-action="font-down">A−</button><button data-action="font-up">A+</button><button data-action="toggle-reader-theme">Фон</button><button data-action="save-selection" class="accent">Отметить выделение</button></div><article id="readerText" class="reader-text scroll-reader" data-work="${w.id}"><h1>${esc(w.title)}</h1>${(w.documentPages||[]).length?(w.documentPages||[]).map((page,index)=>`<section class="document-reader-page" data-reader-page="${index}" style="${sheetCSS(page)}" aria-label="Лист ${index+1}"></section>`).join(''):w.content.split(/\n\n/).map(p=>`<p>${esc(p)}</p>`).join('')}</article><div class="reader-finish"><span>${anns.length} пометок · прогресс <b id="readerProgressValue">${pct}%</b></span><button class="primary" data-action="open-review" data-id="${w.id}" data-mode="full">${completed?'Изменить рецензию':'Завершить чтение и оценить'}</button></div></section>
-    <aside class="reader-notes"><h3>Ваши пометки</h3>${anns.length?anns.map((a,i)=>`<div class="annotation"><b>${esc(a.label)}</b><q>${esc(a.quote)}</q>${a.comment?`<p>${esc(a.comment)}</p>`:''}<button data-action="delete-annotation" data-work="${w.id}" data-scope="full" data-index="${i}">Удалить</button></div>`).join(''):empty('Пока пусто','Выделите фразу в тексте и нажмите «Отметить выделение».')}</aside></div>`);
+    ${me()?`<aside class="reader-notes"><h3>Ваши пометки</h3>${anns.length?anns.map((a,i)=>`<div class="annotation"><b>${esc(a.label)}</b><q>${esc(a.quote)}</q>${a.comment?`<p>${esc(a.comment)}</p>`:''}<button data-action="delete-annotation" data-work="${w.id}" data-scope="full" data-index="${i}">Удалить</button></div>`).join(''):empty('Пока пусто','Выделите фразу в тексте и нажмите «Отметить выделение».')}</aside>`:''}</div>`);
 }
 
 export function library(){
@@ -406,6 +426,19 @@ export function premiumPage(){
   return shell('<section data-premium><h1>FLiterature Premium</h1><p role="status" data-premium-status>Проверяем подписку…</p><div data-premium-content></div></section>');
 }
 
+export function publicProfilePage(){
+  const profile=state.publicProfile;
+  if(!profile)return shell(empty('Профиль недоступен','Проверьте адрес профиля.'));
+  const name=profile.nickname||profile.username;
+  const avatar=profile.avatarUrl;
+  return shell(`<header class="profile-head">
+    <div class="profile-avatar">${avatar?`<img src="${esc(avatar)}" alt="">`:esc(name.slice(0,1))}</div>
+    <div><h1>${esc(name)}</h1><p>@${esc(profile.username)}${profile.author_verified?' · Автор':''}</p>
+    ${profile.bio?`<p>${esc(profile.bio)}</p>`:''}</div>
+    ${me()?.id===profile.id||state.publicFollowing===null?'':`<button data-action="follow-profile">${state.publicFollowing?'Отписаться':'Подписаться'}</button>`}
+  </header><h2>Опубликованные произведения</h2><div class="work-grid">
+    ${state.publicProfileWorks?.map(workCard).join('')||empty('Пока нет произведений','Здесь появятся опубликованные книги и рассказы.')}</div>`);
+}
 export function profilePage(){ return shell(profileView()); }
 export function feedbackPage(){ return shell(feedbackView()); }
 

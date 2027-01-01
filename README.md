@@ -86,6 +86,10 @@ node scripts/benchmark-book-studio.mjs
 - [Отчёт о тестировании и замерах](BOOK_STUDIO_TEST_REPORT.md)
 - [Релизный аудит](RELEASE_AUDIT.md)
 
+## Публичный запуск
+
+[Гостевой доступ, настройки первого запуска и порядок выкладки](PUBLIC-LAUNCH.md)
+
 ## Монетизация и Premium
 
 [Размещения и Premium](MONETIZATION-v0.28.md) · [Разовая оплата через Prodamus](PRODAMUS-INTEGRATION.md) · [Изменения v0.28.1](CHANGELOG-v0.28.1.md)

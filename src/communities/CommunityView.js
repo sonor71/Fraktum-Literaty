@@ -36,18 +36,18 @@ export function accessControls(club,compact=false){
   return '';
 }
 
-export function catalogue(state,clubs){
+export function catalogue(state,clubs,{guest=false}={}){
   return `<header class="club-directory-head"><div><h1>Сообщества</h1><p>Литературные клубы, авторские объединения и творческие команды.</p></div>
-    <div class="club-actions"><a class="club-link" href="/#/developers" data-club-link>Портал разработчика</a>${state.format==='flood'?button('redeem-flood','Ввести приглашение'):''}
+    <div class="club-actions">${guest?'':'<a class="club-link" href="/#/developers" data-club-link>Портал разработчика</a>'}${state.format==='flood'?button('redeem-flood','Ввести приглашение'):''}
       ${button('new-club',state.format==='flood'?'Создать флуд':state.format==='fandom'?'Создать фандом':'Создать сообщество','','primary')}</div></header>
-    <nav class="club-tabs club-format-tabs" aria-label="Форматы объединений">${Object.entries(spaceFormats).map(([id,label])=>button('catalog-format',label,
+    <nav class="club-tabs club-format-tabs" aria-label="Форматы объединений">${Object.entries(spaceFormats).filter(([id])=>!guest||id!=='flood').map(([id,label])=>button('catalog-format',label,
       `data-kind="${id}" aria-pressed="${state.format===id}"`)).join('')}</nav>
-    <nav class="club-tabs" aria-label="Каталог">${Object.entries(listingTabs).map(([id,label])=>button('catalog-tab',label,
+    <nav class="club-tabs" aria-label="Каталог">${Object.entries(listingTabs).filter(([id])=>!guest||['recommend','all'].includes(id)).map(([id,label])=>button('catalog-tab',label,
       `data-kind="${id}" aria-pressed="${state.tab===id}"`)).join('')}</nav>
     <form data-club-form="catalog" class="club-filters"><label>Поиск<input type="search" name="query" value="${esc(state.query)}" placeholder="Название, жанр или тема"></label>
       <label>Категория<select name="category"><option value="">Все категории</option>${valueOptions(categories,state.category)}</select></label>
-      <label>Авторство<select name="ownership">${valueOptions(spaceOwnership,state.ownership)}</select></label>
-      <label>Порядок<select name="sort">${valueOptions({popular:'Популярные',new:'Новые',active:'Активные'},state.sort)}</select></label>
+      ${guest?'':`<label>Авторство<select name="ownership">${valueOptions(spaceOwnership,state.ownership)}</select></label>`}
+      ${guest?'':`<label>Порядок<select name="sort">${valueOptions({popular:'Популярные',new:'Новые',active:'Активные'},state.sort)}</select></label>`}
       <button type="submit">Найти</button></form>
     <div class="club-card-grid">${clubs.map(club=>`<article class="club-card">
       <div class="club-avatar">${assetImage(club.avatar_path,club.name)}<span aria-hidden="true">${fallbackAvatar(club.name)}</span></div>
@@ -64,7 +64,7 @@ export function visibility(club,section){
   if(section==='members')return Boolean(club.my_role);
   if(section==='voice')return Boolean(club.my_role&&(club.format==='flood'||club.sections.includes(section)));
   if(section==='bots')return club.format!=='community'&&admin(club)&&club.sections.includes('chat');
-  if(section==='wiki')return club.format==='fandom'&&(club.my_role||club.access==='public');
+  if(section==='wiki')return club.format==='fandom'&&club.wiki_available!==false&&(club.my_role||club.access==='public');
   if(!club.sections.includes(section))return false;
   return club.my_role||club.access==='public'&&['feed','discussions','books','events'].includes(section);
 }

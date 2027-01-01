@@ -1,3 +1,4 @@
+import {premiumEnabled,adsEnabled} from './runtime-flags.js';
 const runtime=globalThis.__FRAKTUM_CONFIG__;
 if(!runtime||typeof runtime!=='object')throw new Error('[FRAKTUM] runtime-config.js was not loaded before the application');
 const supabaseUrl=String(runtime.VITE_SUPABASE_URL||'').trim().replace(/\/$/,'');
@@ -11,5 +12,7 @@ export const config=Object.freeze({
   supabasePublishableKey,
   collaborationUrl:String(runtime.VITE_COLLABORATION_URL||'').trim(),
   pushPublicKey:String(runtime.VITE_PUSH_PUBLIC_KEY||'').trim(),
+  premiumEnabled,
+  adsEnabled,
   demoEnabled:String(runtime.VITE_ENABLE_DEMO_DATA||'false').toLowerCase()==='true'
 });

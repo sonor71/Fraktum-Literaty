@@ -261,6 +261,54 @@ export async function signWorkAsset(path,actor){
   return storageSignedUrl(SUPABASE_URL,data?.signedURL);
 }
 
+// Public RPC calls always use the publishable key, including after an expired session.
+export async function guestRead(kind,data={}){
+  const res=await fetch(`${SUPABASE_URL}/rest/v1/rpc/lit_guest_read`,{method:'POST',
+    headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({p_kind:kind,p_data:data})});
+  return parse(res);
+}
+
+export async function guestAsset(bucket,path,expiresIn=120){
+  const encoded=String(path).split('/').map(encodeURIComponent).join('/');
+  const res=await fetch(`${SUPABASE_URL}/storage/v1/object/sign/${bucket}/${encoded}`,{method:'POST',
+    headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({expiresIn})});
+  const result=await parse(res,'Supabase Storage');
+  return storageSignedUrl(SUPABASE_URL,result?.signedURL||result?.signedUrl,bucket);
+}
+
+export async function guestPosts(id){
+  const rows=id?[await guestRead('post',{id})].filter(Boolean):await guestRead('feed');
+  return Promise.all(rows.map(async p=>({
+    id:`cloud:${p.id}`,cloudId:p.id,cloud:true,authorId:p.author_id,author:p.nickname||p.username||'Пользователь',username:p.username||'',
+    avatar:p.avatar_path?publicObjectUrl('lit-avatars',p.avatar_path):'',role:p.account_role==='author'?'Автор':'Читатель',
+    text:p.body||'',postType:p.post_type,workId:p.work_id,likes:p.likes,comments:p.comments,createdAt:p.created_at,
+    media:(await Promise.all((p.media||[]).map(async item=>{
+      try{return {...item,url:await guestAsset('lit-post-media',item.storage_path)};}catch{return null;}
+    }))).filter(Boolean)
+  })));
+}
+
+export async function guestComments(id){
+  const rows=await guestRead('comments',{id});
+  return rows.map(c=>({id:c.id,author:c.nickname||c.username||'Пользователь',text:c.body,
+    time:new Date(c.created_at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}));
+}
+
+export async function followsProfile(id){
+  const actor=(await ensureSession())?.user?.id;
+  if(!actor||actor===id)return false;
+  const rows=await rest(`lit_follows?follower_id=eq.${encodeURIComponent(actor)}&following_id=eq.${encodeURIComponent(id)}&select=following_id&limit=1`);
+  return Boolean(rows?.length);
+}
+
+export async function setProfileFollow(id,follow){
+  const actor=(await ensureSession())?.user?.id;
+  if(!actor||actor===id)throw new Error('Войдите в аккаунт или выберите другой профиль');
+  if(follow){
+    await rest('lit_follows',{method:'POST',body:{follower_id:actor,following_id:id},
+      headers:{Prefer:'resolution=ignore-duplicates,return=minimal'}});
+  }else await rest(`lit_follows?follower_id=eq.${encodeURIComponent(actor)}&following_id=eq.${encodeURIComponent(id)}`,{method:'DELETE'});
+}
 export async function uploadWorkAsset(path,file,actor){
   await ensureSession();if(!session?.user?.id)throw new Error('Войдите в аккаунт');
   if(!String(path).startsWith(`${session.user.id}/`))path=`${session.user.id}/${path}`;
@@ -435,6 +483,12 @@ function workFromRows(w,v,profile,taxonomy){
     mediaLibrary:content.mediaLibrary||[],contentRating:w.content_rating||'general',topics:w.topics||[],
     formatId:w.format_id||null,writingStatus:content.publication?.status||w.writing_status||'draft',publication:content.publication,textStyles:content.textStyles,...taxonomy
   };
+}
+
+export async function guestWorks({id,author,query,offset=0}={}){
+  const rows=id?[await guestRead('work',{id})].filter(Boolean):await guestRead('works',{author,query,offset});
+  return rows.map(row=>({...workFromRows(row,{...row,id:row.version_id,content:{...row.content,publication:row.publication}},row,{}),
+    authorUsername:row.username,createdAt:row.published_at,minutes:Math.max(1,Math.ceil(row.text_length/900)),guestFull:Boolean(id)}));
 }
 
 export async function fetchCloudLiterature(){
